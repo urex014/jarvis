@@ -6,7 +6,6 @@ emits real-time state telemetry to Tauri, and plays audio through system speaker
 """
 
 import os
-import sys
 import json
 import time
 import socket
@@ -117,32 +116,6 @@ def synthesize_with_elevenlabs(text: str, output_path: str, api_key: str) -> boo
         logger.warning("ElevenLabs request failed (%s). Falling back to local Piper...", e)
         return False
 
-def synthesize_with_piper(text: str, output_path: str, model_path: str) -> bool:
-    """Synthesizes speech locally using Piper TTS."""
-    logger.info("Engaging Piper neural TTS with model %s...", model_path)
-    if not os.path.exists(model_path):
-        logger.error("Piper model not found at %s", model_path)
-        return False
-
-    cmd = [
-        str(PIPER_BIN) if PIPER_BIN.exists() else "piper",
-        "-m", model_path,
-        "-f", output_path
-    ]
-
-    try:
-        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        stdout, stderr = proc.communicate(input=text, timeout=15)
-        if proc.returncode == 0 and os.path.exists(output_path):
-            logger.info("Piper audio generated at %s", output_path)
-            return True
-        else:
-            logger.error("Piper synthesis failed: %s", stderr)
-            return False
-    except Exception as e:
-        logger.error("Piper invocation exception: %s", e)
-        return False
-
 def play_audio(audio_path: str):
     """Plays audio through system speakers via paplay (primary PipeWire/Pulse player)."""
     player = "paplay"
@@ -244,35 +217,15 @@ def speak_text(text: str, socket_path: str = DEFAULT_SOCKET_PATH, model_path: st
         "text": clean_text
     })
 
-def simulate_tts(socket_path: str, text: str):
-    """Simulates TTS lifecycle for testing without blocking speakers."""
-    logger.info("Running TTS simulation...")
-    send_ipc_event(socket_path, "tts_state", {
-        "state": "speaking",
-        "status": "[Speaking...]",
-        "text": text
-    })
-    time.sleep(2.0)
-    logger.info("Simulation playback complete.")
-    send_ipc_event(socket_path, "tts_state", {
-        "state": "finished",
-        "status": "[Systems nominal // Awaiting directive]",
-        "text": text
-    })
-
 def main():
     parser = argparse.ArgumentParser(description="Gideon Text-to-Speech Engine & Playback")
     parser.add_argument("text", nargs="?", default="All systems nominal, Sir. Awaiting your directive.", help="Text to speak")
     parser.add_argument("--socket-path", default=DEFAULT_SOCKET_PATH, help="Tauri Unix domain socket path")
     parser.add_argument("--model-path", default=DEFAULT_PIPER_MODEL, help="Path to Piper ONNX model")
-    parser.add_argument("--simulate", action="store_true", help="Simulate speaking state without audio playback")
 
     args = parser.parse_args()
 
-    if args.simulate:
-        simulate_tts(args.socket_path, args.text)
-    else:
-        speak_text(args.text, args.socket_path, args.model_path)
+    speak_text(args.text, args.socket_path, args.model_path)
 
 if __name__ == "__main__":
     main()

@@ -11,7 +11,6 @@ import sys
 import json
 import time
 import socket
-import signal
 import threading
 import logging
 from pathlib import Path

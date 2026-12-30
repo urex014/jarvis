@@ -7,7 +7,6 @@ streaming live telemetry.
 """
 
 import os
-import sys
 import json
 import time
 import socket
@@ -254,7 +253,7 @@ async def execute_agy_prompt(prompt: str, socket_path: str):
             "is_busy": False
         })
 
-async def invoke_tts_synthesis(text: str, socket_path: str, simulate: bool = False):
+async def invoke_tts_synthesis(text: str, socket_path: str):
     """Spawns the TTS engine to synthesize and play the response audio."""
     global current_tts_process
 
@@ -272,8 +271,6 @@ async def invoke_tts_synthesis(text: str, socket_path: str, simulate: bool = Fal
     tts_script = str(PROJECT_ROOT / "daemon" / "tts_service.py")
     python_bin = str(PROJECT_ROOT / ".venv" / "bin" / "python")
     cmd = [python_bin, tts_script, text, "--socket-path", socket_path]
-    if simulate:
-        cmd.append("--simulate")
     try:
         proc = await asyncio.create_subprocess_exec(*cmd)
         current_tts_process = proc
@@ -282,37 +279,6 @@ async def invoke_tts_synthesis(text: str, socket_path: str, simulate: bool = Fal
         logger.error("Error executing TTS service: %s", e)
     finally:
         current_tts_process = None
-
-async def simulate_agent_flow(prompt: str, socket_path: str):
-    """Simulates realistic agy process telemetry updates for testing."""
-    logger.info("Running simulated agy workflow for prompt: '%s'", prompt)
-
-    steps = [
-        ("[Analyzing prompt & planning strategy...]", 0.6),
-        ("[Searching file system...]", 0.8),
-        ("[Analyzing logs & source files...]", 0.7),
-        ("[Generating response...]", 0.9),
-    ]
-
-    for status_text, delay in steps:
-        logger.info("Simulated step: %s", status_text)
-        await broadcast_event(socket_path, "agent_status", {
-            "status": status_text,
-            "is_busy": True,
-            "prompt": prompt
-        })
-        await asyncio.sleep(delay)
-
-    response_text = f"Diagnostics confirm all operations nominal. Completed directive: '{prompt}', Sir."
-    
-    await broadcast_event(socket_path, "agent_response", {
-        "response": response_text,
-        "done": True
-    })
-
-    # Trigger TTS simulation
-    asyncio.create_task(invoke_tts_synthesis(response_text, socket_path, simulate=True))
-    logger.info("Simulated agy workflow completed successfully.")
 
 async def start_unix_listener(agent_sock_path: str, tauri_sock_path: str):
     """Listens on /tmp/gideon_agent.sock for prompts from Tauri or transcription daemon."""
@@ -370,9 +336,6 @@ async def start_websocket_server(host: str, port: int, tauri_sock_path: str):
                         prompt = data.get("text") or data.get("prompt", "")
                         if prompt:
                             asyncio.create_task(execute_agy_prompt(prompt, tauri_sock_path))
-                    elif action == "simulate":
-                        prompt = data.get("prompt", "Analyze repository state")
-                        asyncio.create_task(simulate_agent_flow(prompt, tauri_sock_path))
                 except json.JSONDecodeError:
                     pass
         except Exception as e:
@@ -386,12 +349,6 @@ async def start_websocket_server(host: str, port: int, tauri_sock_path: str):
     return ws_server
 
 async def main_async(args):
-    # If one-off simulation requested:
-    if args.simulate is not None:
-        prompt = args.simulate if args.simulate.strip() else "Inspect recent codebase changes"
-        await simulate_agent_flow(prompt, args.socket_path)
-        return
-
     # If one-off prompt requested:
     if args.prompt is not None:
         await execute_agy_prompt(args.prompt, args.socket_path)
@@ -422,7 +379,6 @@ def main():
     parser.add_argument("--ws-host", default=WS_HOST, help="WebSocket server host")
     parser.add_argument("--ws-port", type=int, default=WS_PORT, help="WebSocket server port")
     parser.add_argument("--prompt", type=str, default=None, help="Execute single agy prompt")
-    parser.add_argument("--simulate", type=str, default=None, help="Simulate agy execution flow")
 
     args = parser.parse_args()
     asyncio.run(main_async(args))

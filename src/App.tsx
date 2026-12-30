@@ -31,7 +31,6 @@ export default function App() {
   const [time, setTime] = useState("");
   const [isVisible, setIsVisible] = useState(true);
   const [isListening, setIsListening] = useState(false);
-  const [isWebAudioActive, setIsWebAudioActive] = useState(false);
   const [statusMessage, setStatusMessage] = useState("SYSTEMS operational// STANDING BY");
   const [detectedPhrase, setDetectedPhrase] = useState("");
   const [inputValue, setInputValue] = useState("");
@@ -52,8 +51,6 @@ export default function App() {
   const [autoHideCountdown, setAutoHideCountdown] = useState<number | null>(null);
 
   const inputRef = useRef<HTMLInputElement>(null);
-  const mediaStreamRef = useRef<MediaStream | null>(null);
-  const audioContextRef = useRef<AudioContext | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -371,9 +368,6 @@ export default function App() {
             setIsSpeaking(true);
             setAgentProcessStatus("[Speaking...]");
             setStatusMessage("VOICE SYNTHESIS ACTIVE // SPEAKING");
-          } else if (state === "synthesizing") {
-            cancelAutoHideTimer();
-            setAgentProcessStatus("[Synthesizing speech response...]");
           } else if (state === "finished") {
             setIsSpeaking(false);
             setAgentProcessStatus("[Systems nominal // Awaiting directive]");
@@ -410,48 +404,6 @@ export default function App() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
-  // Web Audio / WebRTC stream capture toggle
-  const toggleWebAudioStream = async () => {
-    if (isWebAudioActive) {
-      if (mediaStreamRef.current) {
-        mediaStreamRef.current.getTracks().forEach((t) => t.stop());
-        mediaStreamRef.current = null;
-      }
-      if (audioContextRef.current) {
-        audioContextRef.current.close();
-        audioContextRef.current = null;
-      }
-      setIsWebAudioActive(false);
-      setIsListening(false);
-      setStatusMessage("MICROPHONE STREAM DISENGAGED");
-    } else {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        mediaStreamRef.current = stream;
-        const ctx = new AudioContext();
-        audioContextRef.current = ctx;
-        const source = ctx.createMediaStreamSource(stream);
-
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 64;
-        source.connect(analyser);
-
-        setIsWebAudioActive(true);
-        setIsListening(true);
-        setStatusMessage("WEBRTC AUDIO CAPTURE LIVE // STREAMING MICROPHONE");
-
-        try {
-          await invoke("trigger_voice_route");
-        } catch {
-          // Fallback
-        }
-      } catch (err) {
-        console.error("Audio capture permission denied or unavailable:", err);
-        setStatusMessage("AUDIO CAPTURE ERROR: PERMISSION DENIED");
-      }
-    }
-  };
-
   const handleDismiss = async () => {
     setIsVisible(false);
     setIsListening(false);
@@ -482,18 +434,6 @@ export default function App() {
     }
   };
 
-  const handleSimulateWake = async () => {
-    setIsVisible(true);
-    setIsListening(true);
-    setDetectedPhrase("gideon");
-    setStatusMessage('SIMULATED WAKE: "GIDEON" // ROUTING MICROPHONE STREAM');
-    try {
-      await invoke("trigger_wake_word", { phrase: "gideon" });
-    } catch {
-      // Fallback
-    }
-  };
-
   // Emergency stop handler to immediately kill speech playback and agent reasoning
   const handleEmergencyStop = useCallback(() => {
     cancelAutoHideTimer();
@@ -509,100 +449,6 @@ export default function App() {
 
     startAutoHideTimer(3000);
   }, [cancelAutoHideTimer, startAutoHideTimer]);
-
-  // Simulate token-by-token streaming STT text with automatic command handoff on completion
-  const handleSimulateTokenStream = async () => {
-    setIsVisible(true);
-    setIsListening(true);
-    setStatusMessage("STREAMING TEST: DISPATCHING SIMULATED TOKENS");
-
-    const sampleTokens = [
-      "Gideon,",
-      "inspect",
-      "project",
-      "status",
-      "and",
-      "review",
-      "git",
-      "commits."
-    ];
-
-    let currentString = "";
-    for (let i = 0; i < sampleTokens.length; i++) {
-      currentString += (i === 0 ? "" : " ") + sampleTokens[i];
-      setTranscribedPartial(currentString);
-      try {
-        await invoke("push_stt_token", {
-          text: currentString,
-          isFinal: false,
-        });
-      } catch {
-        // Fallback
-      }
-      await new Promise((r) => setTimeout(r, 110));
-    }
-
-    setTranscribedFinal((prev) => (prev ? `${prev} ${currentString}` : currentString));
-    setTranscribedPartial("");
-    setStatusMessage("SIMULATED TRANSCRIPTION COMMITTED");
-    
-    try {
-      await invoke("push_stt_token", {
-        text: currentString,
-        isFinal: true,
-      });
-    } catch {
-      // Fallback
-    }
-
-    // Silence threshold trigger handoff
-    if (autoHandoffEnabled) {
-      handoffPromptToAgent(currentString);
-    }
-  };
-
-  // Simulate agy agent process telemetry steps
-  const handleSimulateAgentTelemetry = async () => {
-    setIsAgentBusy(true);
-    try {
-      await invoke("simulate_agy_workflow", {
-        prompt: "Analyze system diagnostics and codebase status"
-      });
-    } catch {
-      // Fallback directly via state
-      const steps = [
-        "[Analyzing prompt & planning strategy...]",
-        "[Searching file system...]",
-        "[Analyzing logs & source files...]",
-        "[Generating response...]"
-      ];
-      for (const step of steps) {
-        setAgentProcessStatus(step);
-        await new Promise((r) => setTimeout(r, 700));
-      }
-      setAgentProcessStatus("[Systems nominal // Awaiting directive]");
-      setAgentResponse("Diagnostics confirm all operations nominal. Primary workspace in optimal health, Sir.");
-      setIsAgentBusy(false);
-    }
-  };
-
-  // Trigger manual TTS synthesis and speech playback
-  const handleTriggerTts = async () => {
-    cancelAutoHideTimer();
-    setIsSpeaking(true);
-    setAgentProcessStatus("[Speaking...]");
-    setStatusMessage("VOICE SYNTHESIS ACTIVE // SPEAKING");
-    const textToSpeak = agentResponse || "Diagnostics confirm all systems are functioning within normal parameters, Sir.";
-    try {
-      await invoke("trigger_tts_speak", { text: textToSpeak });
-    } catch {
-      setTimeout(() => {
-        setIsSpeaking(false);
-        setAgentProcessStatus("[Systems nominal // Awaiting directive]");
-        startAutoHideTimer(4000);
-      }, 3000);
-    }
-  };
 
   const handleClearTranscript = () => {
     setTranscribedFinal("");
@@ -625,19 +471,11 @@ export default function App() {
       handleTriggerVoice();
     } else if (trimmed === "/stop") {
       handleStopVoice();
-    } else if (trimmed === "/speak") {
-      handleTriggerTts();
     } else if (trimmed === "/hide" || trimmed === "/dismiss") {
       handleDismiss();
-    } else if (trimmed === "/wake") {
-      handleSimulateWake();
     } else if (trimmed === "/clear") {
       handleClearTranscript();
       handleClearAgentResponse();
-    } else if (trimmed === "/test-stt") {
-      handleSimulateTokenStream();
-    } else if (trimmed === "/test-agent") {
-      handleSimulateAgentTelemetry();
     } else {
       // Direct command submitted to agy agent
       handoffPromptToAgent(trimmed);
@@ -663,7 +501,7 @@ export default function App() {
                 className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
                   isSpeaking
                     ? "bg-amber-400"
-                    : isListening || isWebAudioActive
+                    : isListening
                     ? "bg-emerald-400"
                     : isAgentBusy
                     ? "bg-amber-400"
@@ -674,7 +512,7 @@ export default function App() {
                 className={`relative inline-flex rounded-full h-3 w-3 ${
                   isSpeaking
                     ? "bg-amber-500"
-                    : isListening || isWebAudioActive
+                    : isListening
                     ? "bg-emerald-500"
                     : isAgentBusy
                     ? "bg-amber-500"
@@ -710,18 +548,13 @@ export default function App() {
                   TTS ACTIVE
                 </span>
               )}
-              {isWebAudioActive && !isSpeaking && (
-                <span className="text-[9px] font-mono bg-emerald-950/80 text-emerald-400 border border-emerald-500/30 px-1.5 py-0.2 rounded">
-                  WEBRTC LIVE
-                </span>
-              )}
             </div>
             <span className="text-xs font-mono font-medium text-cyan-100">
               {isSpeaking ? (
                 <span className="text-amber-300 font-semibold animate-pulse">
                   AUDIO SYNTHESIS ❯ SPEAKING RESPONSE...
                 </span>
-              ) : isListening || isWebAudioActive ? (
+              ) : isListening ? (
                 <span className="text-emerald-400 font-semibold animate-pulse">
                   MICROPHONE ROUTED ❯ STT STREAM ACTIVE
                 </span>
@@ -744,12 +577,12 @@ export default function App() {
                 className={`w-1 rounded-full transition-all duration-150 ${
                   isSpeaking
                     ? "bg-gradient-to-t from-amber-400 to-yellow-200 animate-pulse"
-                    : isListening || isWebAudioActive
+                    : isListening
                     ? "bg-gradient-to-t from-emerald-500 to-cyan-300 animate-pulse"
                     : "bg-cyan-500/20"
                 }`}
                 style={{
-                  height: isSpeaking ? `${height * 1.1}%` : isListening || isWebAudioActive ? `${height}%` : "20%",
+                  height: isSpeaking ? `${height * 1.1}%` : isListening ? `${height}%` : "20%",
                   animationDelay: `${idx * 75}ms`,
                 }}
               />
@@ -907,7 +740,7 @@ export default function App() {
           </button>
         </form>
 
-        {/* Test Controls & Telemetry Footer */}
+        {/* Controls */}
         <div className="flex items-center justify-between text-[10px] font-mono text-cyan-400/50 pt-1.5 border-t border-cyan-500/10">
           <div className="flex items-center gap-2 flex-wrap">
             <button
@@ -919,44 +752,14 @@ export default function App() {
             </button>
             <span>•</span>
             <button
-              onClick={toggleWebAudioStream}
+              onClick={isListening ? handleStopVoice : handleTriggerVoice}
               className={`px-2 py-0.5 rounded border transition-colors cursor-pointer ${
-                isWebAudioActive
+                isListening
                   ? "bg-red-950/60 text-red-300 border-red-500/40"
                   : "bg-cyan-950/40 text-cyan-300 border-cyan-500/30 hover:border-cyan-400"
               }`}
             >
-              {isWebAudioActive ? "Stop Mic" : "Start Live Mic"}
-            </button>
-            <span>•</span>
-            <button
-              onClick={handleSimulateTokenStream}
-              className="text-cyan-400 hover:text-cyan-200 underline cursor-pointer"
-              title="Test voice stream + auto-handoff to agent"
-            >
-              Simulate STT
-            </button>
-            <span>•</span>
-            <button
-              onClick={handleSimulateAgentTelemetry}
-              className="text-cyan-400 hover:text-cyan-200 underline cursor-pointer"
-              title="Test [Searching file system...], etc."
-            >
-              Test Status
-            </button>
-            <button
-              onClick={handleSimulateWake}
-              className="text-cyan-400 hover:text-cyan-200 underline cursor-pointer"
-            >
-              Wake
-            </button>
-            <span>•</span>
-            <button
-              onClick={handleTriggerTts}
-              className="text-amber-400 hover:text-amber-200 underline cursor-pointer"
-              title="Synthesize and play response via TTS"
-            >
-              Speak
+              {isListening ? "Stop Mic" : "Start Mic"}
             </button>
           </div>
           <span className="hidden sm:inline">HYPRLAND: FLOATING</span>

@@ -6,7 +6,6 @@ Emits IPC events to Tauri via Unix domain socket and triggers /voice routing.
 """
 
 import os
-import sys
 import json
 import time
 import queue
@@ -44,8 +43,6 @@ signal.signal(signal.SIGTERM, signal_handler)
 def play_wake_ack():
     """Plays subtle high-tech acoustic chime asynchronously upon wake word detection."""
     ack_path = PROJECT_ROOT / "wake_chime.wav"
-    if not ack_path.exists():
-        ack_path = PROJECT_ROOT / "wake_ack.wav"
     if ack_path.exists():
         try:
             subprocess.Popen(["paplay", str(ack_path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -175,35 +172,14 @@ def run_daemon(model_path: str, socket_path: str, voice_script: str, device=None
         logger.error("Audio stream failure: %s", e)
         raise
 
-def simulate_detection(socket_path: str, voice_script: str, phrase: str = "gideon"):
-    logger.info("Running wake-word simulation test...")
-    logger.info("Target socket: %s", socket_path)
-    logger.info("Simulated phrase: '%s'", phrase)
-
-    # 1. Trigger voice routing script
-    trigger_voice_routing(voice_script)
-
-    # 2. Notify Tauri overlay
-    success = notify_tauri_overlay(socket_path, phrase)
-    if success:
-        logger.info("Simulation successful: Tauri overlay notified.")
-    else:
-        logger.info("Simulation completed (Tauri socket unreachable or not open yet).")
-
 def main():
     parser = argparse.ArgumentParser(description="Gideon Background Wake Word Daemon")
     parser.add_argument("--model-path", default=DEFAULT_MODEL_DIR, help="Path to Vosk model")
     parser.add_argument("--socket-path", default=DEFAULT_SOCKET_PATH, help="Unix domain socket path")
     parser.add_argument("--voice-script", default=DEFAULT_VOICE_SCRIPT, help="Path to voice route script")
     parser.add_argument("--device", type=int, default=None, help="Audio input device index")
-    parser.add_argument("--simulate", action="store_true", help="Simulate wake detection for testing")
-    parser.add_argument("--phrase", default="gideon", help="Phrase to simulate ('gideon' or 'hey gideon')")
 
     args = parser.parse_args()
-
-    if args.simulate:
-        simulate_detection(args.socket_path, args.voice_script, args.phrase)
-        sys.exit(0)
 
     run_daemon(args.model_path, args.socket_path, args.voice_script, args.device)
 

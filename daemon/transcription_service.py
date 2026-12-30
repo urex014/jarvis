@@ -6,14 +6,12 @@ low-latency model (Vosk) or cloud API (Deepgram), streaming tokens to Tauri.
 """
 
 import os
-import sys
 import json
 import time
 import socket
 import signal
 import logging
 import argparse
-import threading
 import re
 import subprocess
 from pathlib import Path
@@ -93,36 +91,6 @@ class IPCClient:
                 pass
             self.sock = None
 
-def stream_simulation(ipc: IPCClient, text: str):
-    """Simulates real-time token-by-token transcription streaming."""
-    logger.info("Initiating simulated token streaming: '%s'", text)
-    ipc.send_event("stt_state", {"state": "listening"})
-    time.sleep(0.3)
-
-    words = text.split()
-    accumulated = []
-    
-    for word in words:
-        if not running:
-            break
-        accumulated.append(word)
-        current_partial = " ".join(accumulated)
-        logger.info("Partial token stream: '%s'", current_partial)
-        ipc.send_event("stt_partial", {
-            "text": current_partial,
-            "last_token": word,
-            "token_count": len(accumulated)
-        })
-        time.sleep(0.12) # Realistic speech pacing
-
-    if running:
-        logger.info("Final transcription emitted: '%s'", text)
-        ipc.send_event("stt_final", {
-            "text": text,
-            "token_count": len(words)
-        })
-        ipc.send_event("stt_state", {"state": "idle"})
-
 def run_vosk_fifo_stream(model_path: str, fifo_path: str, ipc: IPCClient):
     """Reads raw 16kHz PCM from FIFO and streams transcribed tokens to Tauri."""
     global running
@@ -142,7 +110,6 @@ def run_vosk_fifo_stream(model_path: str, fifo_path: str, ipc: IPCClient):
     logger.info("Awaiting audio feed on FIFO: %s", fifo_path)
     ipc.send_event("stt_state", {"state": "listening"})
 
-    last_partial = ""
     chunk_size = 4000 # 250ms at 16kHz S16_LE (2 bytes per sample)
 
     session_start_time = time.time()
@@ -283,17 +250,11 @@ def main():
     parser.add_argument("--model-path", default=DEFAULT_MODEL_DIR, help="Path to Vosk model")
     parser.add_argument("--fifo-path", default=DEFAULT_AUDIO_FIFO, help="Path to audio FIFO stream")
     parser.add_argument("--socket-path", default=DEFAULT_SOCKET_PATH, help="Unix domain socket path for Tauri")
-    parser.add_argument("--simulate", type=str, default=None, help="Simulate real-time token stream with given sentence")
 
     args = parser.parse_args()
 
     ipc = IPCClient(args.socket_path)
     ipc.connect()
-
-    if args.simulate is not None:
-        phrase = args.simulate if args.simulate.strip() else "Gideon, run system diagnostics and display status overlay."
-        stream_simulation(ipc, phrase)
-        sys.exit(0)
 
     run_vosk_fifo_stream(args.model_path, args.fifo_path, ipc)
 

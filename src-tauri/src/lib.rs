@@ -130,28 +130,6 @@ fn hide_window(app_handle: tauri::AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn trigger_wake_word(app_handle: tauri::AppHandle, phrase: Option<String>) -> Result<(), String> {
-    let phrase_str = phrase.unwrap_or_else(|| "gideon".to_string());
-    if let Some(window) = app_handle.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-        let _ = window.emit(
-            "wake-word-detected",
-            serde_json::json!({
-                "phrase": phrase_str,
-                "timestamp": std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_millis()
-            }),
-        );
-    }
-    trigger_voice_routing();
-    Ok(())
-}
-
-#[tauri::command]
 fn trigger_voice_route() -> Result<String, String> {
     trigger_voice_routing();
     Ok("Voice routing script dispatched".to_string())
@@ -167,40 +145,6 @@ fn stop_voice_route() -> Result<String, String> {
             .spawn();
     }
     Ok("Voice capture terminated".to_string())
-}
-
-#[tauri::command]
-fn push_stt_token(
-    app_handle: tauri::AppHandle,
-    text: String,
-    is_final: bool,
-) -> Result<(), String> {
-    if let Some(window) = app_handle.get_webview_window("main") {
-        let event_name = if is_final { "stt-final" } else { "stt-partial" };
-        let _ = window.emit(
-            event_name,
-            serde_json::json!({
-                "text": text,
-                "timestamp": std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_millis()
-            }),
-        );
-    }
-    Ok(())
-}
-
-#[tauri::command]
-fn get_voice_status() -> Result<String, String> {
-    let state_file = Path::new("/tmp/gideon_voice_state");
-    if state_file.exists() {
-        fs::read_to_string(state_file)
-            .map(|s| s.trim().to_string())
-            .map_err(|e| e.to_string())
-    } else {
-        Ok("IDLE".to_string())
-    }
 }
 
 #[tauri::command]
@@ -228,38 +172,9 @@ fn submit_agy_prompt(app_handle: tauri::AppHandle, prompt: String) -> Result<Str
     Ok("Prompt forwarded to agy agent".to_string())
 }
 
-#[tauri::command]
-fn simulate_agy_workflow(prompt: Option<String>) -> Result<String, String> {
-    let script = PathBuf::from("/home/cryptic/projects/gideon/.venv/bin/python");
-    let bridge = PathBuf::from("/home/cryptic/projects/gideon/daemon/agy_bridge.py");
-    let p = prompt.unwrap_or_else(|| "Analyze repository state and status".to_string());
-    if script.exists() && bridge.exists() {
-        let _ = Command::new(script)
-            .arg(bridge)
-            .arg("--simulate")
-            .arg(p)
-            .spawn();
-    }
-    Ok("Simulated agy workflow initiated".to_string())
-}
-
-#[tauri::command]
-fn trigger_tts_speak(text: String) -> Result<String, String> {
-    let script = PathBuf::from("/home/cryptic/projects/gideon/.venv/bin/python");
-    let tts_daemon = PathBuf::from("/home/cryptic/projects/gideon/daemon/tts_service.py");
-    if script.exists() && tts_daemon.exists() {
-        let _ = Command::new(script)
-            .arg(tts_daemon)
-            .arg(&text)
-            .spawn();
-    }
-    Ok("TTS synthesis dispatched".to_string())
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let app_handle = app.handle().clone();
 
@@ -287,14 +202,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             hide_window,
-            trigger_wake_word,
             trigger_voice_route,
             stop_voice_route,
-            push_stt_token,
-            get_voice_status,
-            submit_agy_prompt,
-            simulate_agy_workflow,
-            trigger_tts_speak
+            submit_agy_prompt
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
