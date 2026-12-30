@@ -9,12 +9,13 @@ import os
 import json
 import time
 import queue
-import socket
 import signal
 import logging
 import argparse
 import subprocess
 from pathlib import Path
+
+from ipc import APP_SOCKET, AppConnection
 
 # Configure logging
 logging.basicConfig(
@@ -24,7 +25,6 @@ logging.basicConfig(
 )
 logger = logging.getLogger("GideonWakeDaemon")
 
-DEFAULT_SOCKET_PATH = "/tmp/gideon.sock"
 DEFAULT_MODEL_DIR = os.path.expanduser("~/.cache/vosk/vosk-model-small-en-us-0.15")
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_VOICE_SCRIPT = str(PROJECT_ROOT / "scripts" / "voice_route.sh")
@@ -49,29 +49,6 @@ def play_wake_ack():
             logger.info("Acoustic wake acknowledgement chime dispatched.")
         except Exception as e:
             logger.debug("Acoustic chime playback failed: %s", e)
-
-def notify_tauri_overlay(socket_path: str, phrase: str) -> bool:
-    """Dispatches wake-word event to Tauri overlay and agent bridge sockets."""
-    payload = {
-        "event": "wake_word",
-        "phrase": phrase,
-        "timestamp": int(time.time() * 1000)
-    }
-    raw = (json.dumps(payload) + "\n").encode("utf-8")
-    sent = False
-
-    for target in [socket_path, "/tmp/gideon_agent.sock"]:
-        if os.path.exists(target):
-            try:
-                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-                    client.settimeout(1.0)
-                    client.connect(target)
-                    client.sendall(raw)
-                    sent = True
-                    logger.info("Dispatched wake event to %s: %s", target, payload)
-            except Exception as e:
-                logger.debug("Failed sending to %s: %s", target, e)
-    return sent
 
 def trigger_voice_routing(voice_script_path: str):
     """Executes the voice route script to pipe microphone input to transcription."""
@@ -112,6 +89,7 @@ def run_daemon(model_path: str, socket_path: str, voice_script: str, device=None
     logger.info("Wake & stop grammar loaded: 'gideon', 'hey gideon', 'stop', 'cancel', 'quiet', 'shut up', 'gideon stop'.")
     logger.info("Opening audio input stream at %d Hz...", samplerate)
 
+    app = AppConnection(socket_path)
     cooldown_seconds = 2.0
     last_trigger_time = 0.0
 
@@ -145,7 +123,7 @@ def run_daemon(model_path: str, socket_path: str, voice_script: str, device=None
                             logger.info(">>> WAKE PHRASE DETECTED: '%s' <<<", text)
                             trigger_voice_routing(voice_script)
                             play_wake_ack()
-                            notify_tauri_overlay(socket_path, text)
+                            app.send_event("wake_word", {"phrase": text})
                         else:
                             logger.debug("Wake phrase '%s' ignored due to cooldown.", text)
                 else:
@@ -166,7 +144,7 @@ def run_daemon(model_path: str, socket_path: str, voice_script: str, device=None
                                 recognizer.Reset()
                                 trigger_voice_routing(voice_script)
                                 play_wake_ack()
-                                notify_tauri_overlay(socket_path, partial_text)
+                                app.send_event("wake_word", {"phrase": partial_text})
 
     except Exception as e:
         logger.error("Audio stream failure: %s", e)
@@ -175,7 +153,7 @@ def run_daemon(model_path: str, socket_path: str, voice_script: str, device=None
 def main():
     parser = argparse.ArgumentParser(description="Gideon Background Wake Word Daemon")
     parser.add_argument("--model-path", default=DEFAULT_MODEL_DIR, help="Path to Vosk model")
-    parser.add_argument("--socket-path", default=DEFAULT_SOCKET_PATH, help="Unix domain socket path")
+    parser.add_argument("--socket-path", default=APP_SOCKET, help="Unix domain socket path")
     parser.add_argument("--voice-script", default=DEFAULT_VOICE_SCRIPT, help="Path to voice route script")
     parser.add_argument("--device", type=int, default=None, help="Audio input device index")
 

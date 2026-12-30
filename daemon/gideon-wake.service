@@ -4,8 +4,8 @@ After=sound.target pipewire.service
 
 [Service]
 Type=simple
-WorkingDirectory=/home/cryptic/projects/gideon
-ExecStart=/home/cryptic/projects/gideon/.venv/bin/python /home/cryptic/projects/gideon/daemon/wake_word_daemon.py
+WorkingDirectory=%h/projects/gideon
+ExecStart=%h/projects/gideon/.venv/bin/python %h/projects/gideon/daemon/wake_word_daemon.py
 Restart=always
 RestartSec=3
 Environment=PYTHONUNBUFFERED=1

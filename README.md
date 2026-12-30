@@ -1,64 +1,29 @@
 # Gideon
 
-An ambient voice assistant, desktop HUD overlay, and autonomous agent supervisor engineered for Linux.
+A desktop assistant for Linux that lives in a notch at the top of your screen. Say its name or click it, ask by voice or by typing, and it answers in the notch and out loud.
 
-Gideon provides an always-available, floating desktop HUD, offline acoustic wake-word detection, low-latency streaming speech-to-text (STT), bidirectional bridge integration with the `agy` CLI agent framework, and high-fidelity neural text-to-speech (TTS).
+Reminders, calendar and financial tools are planned and not built yet.
 
 ---
 
-## Architecture Overview
+## How it works
 
 ```mermaid
-flowchart TD
-    Mic[Microphone Input] -->|PipeWire / ALSA| Wake[Wake Word Daemon\nVosk: 'Gideon']
-    Wake -->|Acoustic Chime| Play[Speaker Feedback]
-    Wake -->|IPC: /tmp/gideon.sock| HUD[Desktop HUD Overlay\nGTK3 + WebKit2 / React]
-    Wake -->|Launch Stream| VoiceRoute[scripts/voice_route.sh\nRaw 16kHz FIFO]
-
-    VoiceRoute --> STT[STT Transcription Engine\nVosk low-latency STT]
-    STT -->|Partial Tokens IPC| HUD
-    STT -->|Silence Auto-Commit / Handoff| Bridge[agy Agent Bridge\n/tmp/gideon_agent.sock]
-
-    Bridge -->|Broadcast Telemetry & Thoughts| HUD
-    Bridge -->|Autonomous Invocations| AGY[agy CLI Agent]
-    AGY -->|Stream JSON Deltas & Tools| Bridge
-
-    Bridge -->|Dispatched Speech Response| TTS[TTS Synthesis Engine\nPiper PCM / ElevenLabs]
-    TTS -->|Streaming Audio| Speakers[System Audio Output]
-    TTS -->|Speaking / Finished State| HUD
+flowchart LR
+    Wake[Wake word daemon] -->|starts| Mic[voice_route.sh]
+    Mic --> STT[Transcription]
+    STT -->|prompt| Bridge[Agent bridge]
+    Notch[Notch app] -->|typed prompt| Bridge
+    Bridge <--> AGY[agy CLI]
+    Bridge --> TTS[Speech]
+    Wake & STT & Bridge & TTS -->|events| Notch
 ```
 
-### Core Subsystems
-
-1. **Desktop HUD Overlay (`daemon/overlay_window.py` & `src/App.tsx`)**
-   - Transparent, borderless, floating reactive heads-up display.
-   - Built with React 19, Vite, and Tailwind CSS; hosted natively via Python GTK 3 and WebKit2GTK (`WebKit2 4.1`).
-   - Listens on `/tmp/gideon.sock` for IPC events, animating live audio waveforms, transcription token streams, agent analytical thinking, and tool execution status.
-
-2. **Wake Word Daemon (`daemon/wake_word_daemon.py`)**
-   - Offline, low-power acoustic engine using Vosk (`vosk-model-small-en-us-0.15`).
-   - Continuously listens for `"Gideon"` or `"Hey Gideon"`.
-   - Dispatches wake events to `/tmp/gideon.sock`, triggers the acoustic acknowledgement chime (`wake_chime.wav`), and engages voice capture routing.
-
-3. **Voice Routing & STT Pipeline (`scripts/voice_route.sh` & `daemon/transcription_service.py`)**
-   - PipeWire (`pw-record`) or ALSA (`arecord`) audio capture pipeline routing 16kHz S16_LE audio into a dedicated FIFO (`$XDG_RUNTIME_DIR/gideon_audio_stream.raw`).
-   - Real-time speech transcription emitting streaming partials to the HUD.
-   - Intelligent silence threshold detection (0.9s post-phrase commit) and voice-abort handling (`stop`, `cancel`, `quiet`).
-   - Automatically hands clean prompts over to the agent bridge socket and halts audio recording.
-
-4. **Agent Bridge Daemon (`daemon/agy_bridge.py`)**
-   - Bidirectional Unix Domain Socket (`/tmp/gideon_agent.sock`) and WebSocket (`ws://127.0.0.1:9002`) bridge.
-   - Spawns `agy` CLI processes in streaming JSON mode (`--output-format stream-json`).
-   - Intercepts tool execution steps, thinking phases, and response deltas to relay real-time telemetry to the overlay.
-   - Pipes completed responses into the TTS engine.
-
-5. **Text-to-Speech Engine (`daemon/tts_service.py` & `scripts/speak.sh`)**
-   - Local, low-latency neural synthesis utilizing Piper (`en_GB-alan-medium.onnx`) with direct raw PCM streaming to `paplay`/`aplay`.
-   - Optional high-fidelity fallback to ElevenLabs API when `ELEVENLABS_API_KEY` is present.
-   - Enforces concise vocal responses, prevents speaker acoustic feedback loops, and triggers HUD auto-concealment upon completion.
-
-6. **Emergency Stop Protocol (`scripts/emergency_stop.sh`)**
-   - Immediate circuit-breaker script terminating audio capture, speech synthesis, sound playback, and active agent operations.
+- **Notch app** (`src/`, `src-tauri/`): the Tauri and React interface. On Hyprland, Sway and KDE it is a layer-shell surface; on X11 and GNOME it is an always-on-top window.
+- **Wake word** (`daemon/wake_word_daemon.py`): listens offline for "Gideon" or "Hey Gideon" with Vosk.
+- **Transcription** (`daemon/transcription_service.py`): turns speech into text offline and hands the prompt over after 0.9s of silence.
+- **Agent bridge** (`daemon/agy_bridge.py`): the only place prompts are run. Sends them to `agy` and streams progress back.
+- **Speech** (`daemon/tts_service.py`): reads replies aloud with Piper, or ElevenLabs if a key is set.
 
 ---
 
@@ -66,31 +31,27 @@ flowchart TD
 
 ### 1. System Packages (Linux / Debian / Ubuntu)
 
-Ensure the following native packages and audio utilities are installed:
+Install these, plus [Rust](https://rustup.rs) and Node.js:
 
 ```bash
 sudo apt update
 sudo apt install -y \
-  python3-gi \
-  gir1.2-gtk-3.0 \
-  gir1.2-webkit2-4.1 \
+  build-essential \
+  libwebkit2gtk-4.1-dev \
+  libgtk-layer-shell-dev \
+  librsvg2-dev \
   pipewire \
   pipewire-pulse \
   pulseaudio-utils \
   alsa-utils
 ```
 
-### 2. Node.js & Frontend Build
-
-Build the React HUD frontend:
+### 2. Build the notch app
 
 ```bash
-# In the repository root
 npm install
-npm run build
+npm run tauri build -- --no-bundle
 ```
-
-This compiles the interface into the `dist/` directory, which is loaded directly by the native desktop HUD overlay.
 
 ### 3. Python Virtual Environment
 
@@ -99,7 +60,7 @@ Set up the dedicated Python environment:
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install vosk sounddevice websockets piper-tts
+pip install vosk sounddevice piper-tts
 ```
 
 ### 4. Acoustic & Voice Models
@@ -126,100 +87,39 @@ Place the required offline models in your user cache:
 
 ---
 
-## How to Run
-
-### Method 1: Unified Subsystem Supervisor (Recommended)
-
-To launch all background daemons and the desktop HUD overlay simultaneously, execute:
+## Running
 
 ```bash
-./scripts/start_all.sh
-```
-
-This starts:
-1. **Desktop HUD Overlay** (`daemon/overlay_window.py --hidden`)
-2. **agy Agent Bridge** (`daemon/agy_bridge.py`)
-3. **Wake Word Daemon** (`daemon/wake_word_daemon.py`)
-
-All processes run in the background with output redirected to `/tmp/gideon_*.log`.
-
-#### Terminating All Subsystems
-
-To shut down all running services, conceal the HUD, and clean up IPC sockets:
-
-```bash
+./scripts/start_all.sh   # notch, agent bridge and wake word daemon
 ./scripts/stop_all.sh
 ```
 
----
+To start Gideon with Hyprland, add this to `hyprland.conf` with your own path:
 
-### Method 2: Systemd User Services
+```
+exec-once = ~/projects/gideon/scripts/start_all.sh
+```
 
-For persistent, automated management across sessions, install the provided systemd service units:
+To run the two daemons as systemd services instead, with the project in `~/projects/gideon`:
 
 ```bash
 mkdir -p ~/.config/systemd/user
-cp daemon/gideon-wake.service ~/.config/systemd/user/
-cp daemon/gideon-agy.service ~/.config/systemd/user/
+cp daemon/gideon-*.service ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user enable --now gideon-wake.service gideon-agy.service
 ```
 
-Check unit status:
-
-```bash
-systemctl --user status gideon-wake.service
-systemctl --user status gideon-agy.service
-```
+For development, `npm run tauri dev` runs the notch with live reload. Start the daemons separately.
 
 ---
 
-### Method 3: Manual / Individual Daemon Execution
+## Using Gideon
 
-For debugging or targeted development, each subsystem can be started individually in separate terminal sessions:
+- **By voice:** say "Gideon", then ask. The notch opens and shows what it hears.
+- **By typing:** click the notch, type and press Enter.
+- **To stop:** press Stop or Escape, or say "Gideon stop".
 
-#### 1. Start Desktop HUD Overlay
-```bash
-# Start visible for testing:
-python3 daemon/overlay_window.py
-
-# Or start minimized/hidden (awaiting wake-word):
-python3 daemon/overlay_window.py --hidden
-```
-
-#### 2. Start agy Agent Bridge
-```bash
-./.venv/bin/python daemon/agy_bridge.py
-```
-
-#### 3. Start Wake Word Daemon
-```bash
-./.venv/bin/python daemon/wake_word_daemon.py
-```
-
-#### 4. Frontend Development Server (Vite)
-If actively developing the React UI:
-```bash
-npm run dev
-```
-
-#### 5. Tauri Overlay Alternative
-If running under the Tauri desktop wrapper instead of GTK/WebKit2:
-```bash
-npm run tauri dev
-```
-
----
-
-## Operating Procedures & Interaction
-
-### Voice Interaction
-
-1. Say **"Gideon"** or **"Hey Gideon"** into your microphone.
-2. The system will emit a high-tech acoustic chime (`wake_chime.wav`) and summon the HUD overlay to the screen.
-3. Speak your prompt or query naturally (e.g., *"What is the current system status?"* or *"Analyze the repository"*).
-4. When you stop speaking (0.9s silence threshold), the system automatically commits the transcription, hands the directive off to the agent, and commences processing.
-5. Gideon speaks the response aloud, updates the visualizer, and conceals the HUD once finished.
+The notch closes 4 seconds after it finishes, unless your pointer is over it or you're typing.
 
 ### Text-to-Speech Invocation
 
@@ -266,13 +166,14 @@ Alternatively, say **"Gideon, stop"**, **"Cancel"**, or **"Quiet"** at any time.
 |---|---|---|
 | `ELEVENLABS_API_KEY` | Optional API key for cloud ElevenLabs TTS | *None (uses local Piper)* |
 | `ELEVENLABS_VOICE_ID` | Preferred ElevenLabs voice ID | `JBFqnCBsd6RMkjVDRZzb` (British) |
+| `GIDEON_HOME` | Project folder the notch runs scripts from | The folder it was built in |
 | `XDG_RUNTIME_DIR` | Directory used for audio FIFOs and PID tracking | `/tmp` |
 
 ### IPC Sockets & Runtime Files
 
-- `/tmp/gideon.sock`: Primary IPC socket for overlay visibility, wake notifications, and STT streaming.
-- `/tmp/gideon_agent.sock`: IPC socket for prompt handoff and agent execution control.
+- `/tmp/gideon.sock`: events from the daemons to the notch, one JSON object per line.
+- `/tmp/gideon_agent.sock`: prompts and stop requests to the agent bridge.
 - `/tmp/gideon_is_speaking`: Ephemeral lockfile used to suppress microphone acoustic feedback while TTS is speaking.
-- `/tmp/gideon_overlay.log`: Diagnostic log for the GTK desktop overlay.
+- `/tmp/gideon_app.log`: Diagnostic log for the notch.
 - `/tmp/gideon_wake_daemon.log`: Diagnostic log for wake word detection.
 - `/tmp/gideon_agy_bridge.log`: Diagnostic log for the agent bridge.

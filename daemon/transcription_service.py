@@ -16,6 +16,8 @@ import re
 import subprocess
 from pathlib import Path
 
+from ipc import AGENT_SOCKET, APP_SOCKET, AppConnection
+
 logging.basicConfig(
     level=logging.INFO,
     format="[%(asctime)s] [%(levelname)s] [GIDEON STT] %(message)s",
@@ -24,7 +26,6 @@ logging.basicConfig(
 logger = logging.getLogger("GideonSTT")
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_SOCKET_PATH = "/tmp/gideon.sock"
 DEFAULT_MODEL_DIR = os.path.expanduser("~/.cache/vosk/vosk-model-small-en-us-0.15")
 RUNTIME_DIR = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
 DEFAULT_AUDIO_FIFO = os.path.join(RUNTIME_DIR, "gideon_audio_stream.raw")
@@ -39,59 +40,7 @@ def signal_handler(signum, frame):
 signal.signal(signal.SIGINT, signal_handler)
 signal.signal(signal.SIGTERM, signal_handler)
 
-class IPCClient:
-    """Manages continuous or reconnecting IPC socket connection to Tauri."""
-    def __init__(self, socket_path: str):
-        self.socket_path = socket_path
-        self.sock = None
-
-    def connect(self) -> bool:
-        if not os.path.exists(self.socket_path):
-            return False
-        try:
-            self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            self.sock.settimeout(2.0)
-            self.sock.connect(self.socket_path)
-            return True
-        except Exception as e:
-            logger.debug("Could not connect to Tauri socket %s: %s", self.socket_path, e)
-            self.sock = None
-            return False
-
-    def send_event(self, event_type: str, data: dict):
-        payload = {
-            "event": event_type,
-            "timestamp": int(time.time() * 1000),
-            **data
-        }
-        raw = (json.dumps(payload) + "\n").encode("utf-8")
-        
-        # Try direct send or reconnect
-        for attempt in range(2):
-            if self.sock is None:
-                if not self.connect():
-                    return False
-            try:
-                self.sock.sendall(raw)
-                return True
-            except Exception:
-                try:
-                    if self.sock:
-                        self.sock.close()
-                except Exception:
-                    pass
-                self.sock = None
-        return False
-
-    def close(self):
-        if self.sock:
-            try:
-                self.sock.close()
-            except Exception:
-                pass
-            self.sock = None
-
-def run_vosk_fifo_stream(model_path: str, fifo_path: str, ipc: IPCClient):
+def run_vosk_fifo_stream(model_path: str, fifo_path: str, ipc: AppConnection):
     """Reads raw 16kHz PCM from FIFO and streams transcribed tokens to Tauri."""
     global running
     from vosk import Model, KaldiRecognizer, SetLogLevel
@@ -154,11 +103,11 @@ def run_vosk_fifo_stream(model_path: str, fifo_path: str, ipc: IPCClient):
                 "source": "speech_silence_threshold"
             })
             ipc.send_event("stt_state", {"state": "idle"})
-            if os.path.exists("/tmp/gideon_agent.sock"):
+            if os.path.exists(AGENT_SOCKET):
                 try:
                     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as agent_sock:
                         agent_sock.settimeout(1.0)
-                        agent_sock.connect("/tmp/gideon_agent.sock")
+                        agent_sock.connect(AGENT_SOCKET)
                         agent_sock.sendall((json.dumps({"action": "prompt", "prompt": clean_prompt}) + "\n").encode("utf-8"))
                         logger.info("Dispatched prompt to agent socket: '%s'", clean_prompt)
                 except Exception as err:
@@ -249,12 +198,11 @@ def main():
     parser = argparse.ArgumentParser(description="Gideon Real-Time Speech-to-Text Transcription Service")
     parser.add_argument("--model-path", default=DEFAULT_MODEL_DIR, help="Path to Vosk model")
     parser.add_argument("--fifo-path", default=DEFAULT_AUDIO_FIFO, help="Path to audio FIFO stream")
-    parser.add_argument("--socket-path", default=DEFAULT_SOCKET_PATH, help="Unix domain socket path for Tauri")
+    parser.add_argument("--socket-path", default=APP_SOCKET, help="Unix domain socket path for Tauri")
 
     args = parser.parse_args()
 
-    ipc = IPCClient(args.socket_path)
-    ipc.connect()
+    ipc = AppConnection(args.socket_path)
 
     run_vosk_fifo_stream(args.model_path, args.fifo_path, ipc)
 

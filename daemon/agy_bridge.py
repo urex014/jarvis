@@ -1,21 +1,19 @@
 #!/usr/bin/env python3
 """
-Gideon agy Agent Bridge & State Management Daemon
-Provides real-time bidirectional WebSocket and IPC channels between the
-agy CLI agent and the Tauri overlay UI, tracking agent process states and
-streaming live telemetry.
+Gideon agy Agent Bridge
+Takes prompts from the app and transcription, runs them through the agy CLI,
+and streams progress and replies back to the app.
 """
 
 import os
 import json
-import time
-import socket
 import signal
 import asyncio
 import logging
-import argparse
 import subprocess
 from pathlib import Path
+
+from ipc import AGENT_SOCKET, APP_SOCKET, AppConnection
 
 logging.basicConfig(
     level=logging.INFO,
@@ -25,13 +23,7 @@ logging.basicConfig(
 logger = logging.getLogger("AgyBridge")
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_SOCKET_PATH = "/tmp/gideon.sock"
-AGENT_SOCKET_PATH = "/tmp/gideon_agent.sock"
-WS_HOST = "127.0.0.1"
-WS_PORT = 9002
-
 running = True
-connected_websockets = set()
 
 def signal_handler(signum, frame):
     global running
@@ -41,68 +33,28 @@ def signal_handler(signum, frame):
 signal.signal(signal.SIGINT, signal_handler)
 signal.signal(signal.SIGTERM, signal_handler)
 
-def send_unix_ipc(socket_path: str, event_type: str, data: dict) -> bool:
-    """Dispatches event to Tauri Unix domain socket."""
-    if not os.path.exists(socket_path):
-        return False
-    try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-            client.settimeout(1.0)
-            client.connect(socket_path)
-            payload = {
-                "event": event_type,
-                "timestamp": int(time.time() * 1000),
-                **data
-            }
-            msg = json.dumps(payload) + "\n"
-            client.sendall(msg.encode("utf-8"))
-            return True
-    except Exception as e:
-        logger.debug("IPC send error to %s: %s", socket_path, e)
-        return False
-
-async def broadcast_event(socket_path: str, event_type: str, data: dict):
-    """Sends event to both Tauri Unix socket and all connected WebSockets."""
-    # 1. Unix Domain Socket
-    send_unix_ipc(socket_path, event_type, data)
-
-    # 2. WebSockets
-    if connected_websockets:
-        payload = json.dumps({
-            "event": event_type,
-            "timestamp": int(time.time() * 1000),
-            **data
-        })
-        disconnected = set()
-        for ws in connected_websockets:
-            try:
-                await ws.send(payload)
-            except Exception:
-                disconnected.add(ws)
-        connected_websockets.difference_update(disconnected)
-
 def map_tool_to_status(tool_name: str) -> str:
     """Translates agy tool calls into human-readable process status indicators."""
     tool = tool_name.lower()
     if any(k in tool for k in ["find", "list_dir", "dir", "glob"]):
-        return "[Searching file system...]"
+        return "Searching files"
     elif any(k in tool for k in ["grep", "search"]):
-        return "[Scanning codebase & databanks...]"
+        return "Searching"
     elif any(k in tool for k in ["view_file", "read", "cat"]):
-        return "[Analyzing logs & source files...]"
+        return "Reading files"
     elif any(k in tool for k in ["run_command", "bash", "exec"]):
-        return "[Executing system command...]"
+        return "Running a command"
     elif any(k in tool for k in ["web", "fetch", "url", "curl"]):
-        return "[Querying external network...]"
+        return "Looking online"
     elif any(k in tool for k in ["write", "replace", "edit"]):
-        return "[Modifying project files...]"
+        return "Editing files"
     else:
-        return f"[Running {tool_name}...]"
+        return f"Using {tool_name}"
 
 current_agy_process = None
 current_tts_process = None
 
-async def stop_all_execution(socket_path: str):
+async def stop_all_execution(app: AppConnection):
     """Emergency stop: halts active agy process, audio players, and resets states."""
     global current_agy_process, current_tts_process
     logger.info(">>> EMERGENCY STOP ACTIVATED BY DIRECTIVE <<<")
@@ -129,16 +81,9 @@ async def stop_all_execution(socket_path: str):
         except Exception:
             pass
 
-    await broadcast_event(socket_path, "agent_status", {
-        "status": "[Operation halted by user]",
-        "is_busy": False
-    })
-    await broadcast_event(socket_path, "tts_state", {
-        "state": "finished",
-        "status": "[Halted]"
-    })
+    app.send_event("stop")
 
-async def execute_agy_prompt(prompt: str, socket_path: str):
+async def execute_agy_prompt(prompt: str, app: AppConnection):
     """Executes agy CLI with the prompt and streams process updates."""
     global current_agy_process
 
@@ -152,8 +97,8 @@ async def execute_agy_prompt(prompt: str, socket_path: str):
 
     logger.info("Executing agy prompt: '%s'", prompt)
 
-    await broadcast_event(socket_path, "agent_status", {
-        "status": "[Analyzing prompt & planning strategy...]",
+    app.send_event("agent_status", {
+        "status": "Thinking",
         "prompt": prompt,
         "is_busy": True
     })
@@ -179,12 +124,13 @@ async def execute_agy_prompt(prompt: str, socket_path: str):
         process = await asyncio.create_subprocess_exec(
             *cmd,
             stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            cwd="/home/cryptic/projects/gideon"
+            stderr=None,  # goes to this daemon's log
+            cwd=str(PROJECT_ROOT)
         )
         current_agy_process = process
 
         response_chunks = []
+        answered = False
 
         while True:
             line = await process.stdout.readline()
@@ -210,7 +156,7 @@ async def execute_agy_prompt(prompt: str, socket_path: str):
                     tool_name = step.get("tool_name") or step.get("tool", "tool")
                     status_text = map_tool_to_status(tool_name)
                     logger.info("Tool execution: %s", status_text)
-                    await broadcast_event(socket_path, "agent_status", {
+                    app.send_event("agent_status", {
                         "status": status_text,
                         "is_busy": True
                     })
@@ -218,42 +164,53 @@ async def execute_agy_prompt(prompt: str, socket_path: str):
                     delta = step.get("text_delta", "")
                     if delta:
                         response_chunks.append(delta)
-                        await broadcast_event(socket_path, "agent_status", {
-                            "status": "[Generating response...]",
+                        app.send_event("agent_status", {
+                            "status": "Writing a reply",
                             "is_busy": True
                         })
-                        await broadcast_event(socket_path, "agent_delta", {
+                        app.send_event("agent_delta", {
                             "delta": delta,
                             "accumulated": "".join(response_chunks)
                         })
                 elif "think" in step_type:
-                    await broadcast_event(socket_path, "agent_status", {
-                        "status": "[Synthesizing analytical reasoning...]",
+                    app.send_event("agent_status", {
+                        "status": "Thinking",
                         "is_busy": True
                     })
 
             elif ev == "result":
                 res = data.get("result", {})
+                answered = True
                 final_response = res.get("response", "").strip() or "".join(response_chunks).strip()
                 logger.info("Agent response complete (%d characters)", len(final_response))
-                await broadcast_event(socket_path, "agent_response", {
+                app.send_event("agent_response", {
                     "response": final_response,
                     "status": "SUCCESS",
                     "done": True
                 })
                 if final_response:
-                    asyncio.create_task(invoke_tts_synthesis(final_response, socket_path))
+                    asyncio.create_task(invoke_tts_synthesis(final_response))
 
         await process.wait()
 
+        # A stopped or replaced run also ends without an answer, which isn't a failure.
+        if not answered and current_agy_process is process:
+            logger.error("agy exited with code %s and no reply", process.returncode)
+            app.send_event("agent_status", {
+                "status": "The agent stopped without a reply. See /tmp/gideon_agy_bridge.log.",
+                "is_busy": False,
+                "error": True
+            })
+
     except Exception as e:
         logger.error("Error running agy CLI: %s", e)
-        await broadcast_event(socket_path, "agent_status", {
-            "status": f"[Error: {str(e)[:40]}]",
-            "is_busy": False
+        app.send_event("agent_status", {
+            "status": f"Couldn't run the agent: {e}",
+            "is_busy": False,
+            "error": True
         })
 
-async def invoke_tts_synthesis(text: str, socket_path: str):
+async def invoke_tts_synthesis(text: str):
     """Spawns the TTS engine to synthesize and play the response audio."""
     global current_tts_process
 
@@ -270,7 +227,7 @@ async def invoke_tts_synthesis(text: str, socket_path: str):
 
     tts_script = str(PROJECT_ROOT / "daemon" / "tts_service.py")
     python_bin = str(PROJECT_ROOT / ".venv" / "bin" / "python")
-    cmd = [python_bin, tts_script, text, "--socket-path", socket_path]
+    cmd = [python_bin, tts_script, text]
     try:
         proc = await asyncio.create_subprocess_exec(*cmd)
         current_tts_process = proc
@@ -280,7 +237,7 @@ async def invoke_tts_synthesis(text: str, socket_path: str):
     finally:
         current_tts_process = None
 
-async def start_unix_listener(agent_sock_path: str, tauri_sock_path: str):
+async def start_unix_listener(agent_sock_path: str, app: AppConnection):
     """Listens on /tmp/gideon_agent.sock for prompts from Tauri or transcription daemon."""
     if os.path.exists(agent_sock_path):
         try:
@@ -298,11 +255,11 @@ async def start_unix_listener(agent_sock_path: str, tauri_sock_path: str):
                     action = payload.get("action")
                     event = payload.get("event")
                     if action in ("stop", "cancel") or event in ("stop", "cancel"):
-                        asyncio.create_task(stop_all_execution(tauri_sock_path))
+                        asyncio.create_task(stop_all_execution(app))
                     else:
                         prompt = payload.get("prompt") or payload.get("text", "")
                         if prompt:
-                            asyncio.create_task(execute_agy_prompt(prompt, tauri_sock_path))
+                            asyncio.create_task(execute_agy_prompt(prompt, app))
         except Exception as e:
             logger.debug("Agent socket handler error: %s", e)
         finally:
@@ -313,75 +270,20 @@ async def start_unix_listener(agent_sock_path: str, tauri_sock_path: str):
     logger.info("Agent command handoff listener active at %s", agent_sock_path)
     return server
 
-async def start_websocket_server(host: str, port: int, tauri_sock_path: str):
-    """Starts local WebSocket server for live telemetry and frontend communication."""
-    import websockets
-
-    async def ws_handler(websocket):
-        connected_websockets.add(websocket)
-        logger.info("Frontend WebSocket client connected (%s)", websocket.remote_address)
-        try:
-            await websocket.send(json.dumps({
-                "event": "connected",
-                "message": "Connected to Gideon agy agent bridge",
-                "timestamp": int(time.time() * 1000)
-            }))
-            async for message in websocket:
-                try:
-                    data = json.loads(message)
-                    action = data.get("action") or data.get("event")
-                    if action in ("stop", "cancel"):
-                        asyncio.create_task(stop_all_execution(tauri_sock_path))
-                    elif action == "prompt":
-                        prompt = data.get("text") or data.get("prompt", "")
-                        if prompt:
-                            asyncio.create_task(execute_agy_prompt(prompt, tauri_sock_path))
-                except json.JSONDecodeError:
-                    pass
-        except Exception as e:
-            logger.debug("WebSocket client error: %s", e)
-        finally:
-            connected_websockets.discard(websocket)
-            logger.info("Frontend WebSocket client disconnected")
-
-    ws_server = await websockets.serve(ws_handler, host, port)
-    logger.info("WebSocket telemetry server active on ws://%s:%d", host, port)
-    return ws_server
-
-async def main_async(args):
-    # If one-off prompt requested:
-    if args.prompt is not None:
-        await execute_agy_prompt(args.prompt, args.socket_path)
-        return
-
-    # Daemon mode: Start both Unix socket listener and WebSocket server
-    unix_server = await start_unix_listener(args.agent_socket, args.socket_path)
-    ws_server = await start_websocket_server(args.ws_host, args.ws_port, args.socket_path)
-
-    logger.info("Gideon agy Bridge Daemon operational. Standing by for handoffs, Sir.")
-
+async def main_async():
+    app = AppConnection(APP_SOCKET)
+    server = await start_unix_listener(AGENT_SOCKET, app)
+    logger.info("Gideon agent bridge ready.")
     try:
         while running:
             await asyncio.sleep(1)
     finally:
-        unix_server.close()
-        ws_server.close()
-        if os.path.exists(args.agent_socket):
-            try:
-                os.remove(args.agent_socket)
-            except Exception:
-                pass
+        server.close()
+        if os.path.exists(AGENT_SOCKET):
+            os.remove(AGENT_SOCKET)
 
 def main():
-    parser = argparse.ArgumentParser(description="Gideon agy Agent Bridge & State Management")
-    parser.add_argument("--socket-path", default=DEFAULT_SOCKET_PATH, help="Tauri Unix domain socket path")
-    parser.add_argument("--agent-socket", default=AGENT_SOCKET_PATH, help="Agent Unix domain socket path")
-    parser.add_argument("--ws-host", default=WS_HOST, help="WebSocket server host")
-    parser.add_argument("--ws-port", type=int, default=WS_PORT, help="WebSocket server port")
-    parser.add_argument("--prompt", type=str, default=None, help="Execute single agy prompt")
-
-    args = parser.parse_args()
-    asyncio.run(main_async(args))
+    asyncio.run(main_async())
 
 if __name__ == "__main__":
     main()

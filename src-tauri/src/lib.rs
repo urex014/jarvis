@@ -1,211 +1,105 @@
+mod notch;
+
 use std::fs;
-use std::io::{BufRead, BufReader};
-use std::os::unix::net::UnixListener;
-use std::path::{Path, PathBuf};
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
 use std::process::Command;
-use tauri::{Emitter, Manager};
+use std::thread;
+use tauri::{AppHandle, Emitter, Manager};
 
-const SOCKET_PATH: &str = "/tmp/gideon.sock";
+/// Daemons send events here, one JSON object per line.
+const APP_SOCKET: &str = "/tmp/gideon.sock";
+/// The agent bridge takes prompts here.
+const AGENT_SOCKET: &str = "/tmp/gideon_agent.sock";
 
-fn get_voice_script_path() -> PathBuf {
-    if let Ok(cwd) = std::env::current_dir() {
-        let local_script = cwd.join("scripts/voice_route.sh");
-        if local_script.exists() {
-            return local_script;
-        }
-    }
-    PathBuf::from("/home/cryptic/projects/gideon/scripts/voice_route.sh")
+/// `GIDEON_HOME`, or the checkout this binary was built from.
+fn project_dir() -> PathBuf {
+    std::env::var_os("GIDEON_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/..")))
 }
 
-fn trigger_voice_routing() {
-    let script = get_voice_script_path();
-    if script.exists() {
-        let _ = Command::new("bash")
-            .arg(script)
-            .arg("start")
-            .spawn();
-    }
+fn run_script(name: &str, args: &[&str]) -> Result<(), String> {
+    let mut child = Command::new("bash")
+        .arg(project_dir().join("scripts").join(name))
+        .args(args)
+        .spawn()
+        .map_err(|e| format!("Couldn't run {name}: {e}"))?;
+    thread::spawn(move || child.wait());
+    Ok(())
 }
 
-fn handle_incoming_ipc(app_handle: &tauri::AppHandle, line: &str) {
-    let payload: serde_json::Value = match serde_json::from_str(line.trim()) {
-        Ok(val) => val,
-        Err(_) => return,
-    };
-
-    let event_type = payload.get("event").and_then(|e| e.as_str()).unwrap_or("");
-
-    match event_type {
-        "wake_word" => {
-            let phrase = payload
-                .get("phrase")
-                .and_then(|p| p.as_str())
-                .unwrap_or("gideon");
-
-            if let Some(window) = app_handle.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.unminimize();
-                let _ = window.set_focus();
-                let _ = window.emit(
-                    "wake-word-detected",
-                    serde_json::json!({
-                        "phrase": phrase,
-                        "timestamp": std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .unwrap_or_default()
-                            .as_millis()
-                    }),
-                );
-            }
-            trigger_voice_routing();
-        }
-        "stt_partial" => {
-            if let Some(window) = app_handle.get_webview_window("main") {
-                let _ = window.emit("stt-partial", payload);
-            }
-        }
-        "stt_final" => {
-            if let Some(window) = app_handle.get_webview_window("main") {
-                let _ = window.emit("stt-final", payload);
-            }
-        }
-        "stt_state" => {
-            if let Some(window) = app_handle.get_webview_window("main") {
-                let _ = window.emit("stt-state", payload);
-            }
-        }
-        "command_handoff" => {
-            if let Some(window) = app_handle.get_webview_window("main") {
-                let _ = window.emit("command-handoff", &payload);
-                let _ = window.emit(
-                    "agent-status",
-                    serde_json::json!({
-                        "status": "[Analyzing prompt & planning strategy...]",
-                        "is_busy": true
-                    }),
-                );
-            }
-            if let Some(prompt) = payload.get("prompt").and_then(|p| p.as_str()) {
-                let script = PathBuf::from("/home/cryptic/projects/gideon/.venv/bin/python");
-                let bridge = PathBuf::from("/home/cryptic/projects/gideon/daemon/agy_bridge.py");
-                if script.exists() && bridge.exists() {
-                    let _ = Command::new(script)
-                        .arg(bridge)
-                        .arg("--prompt")
-                        .arg(prompt)
-                        .spawn();
+/// Passes every daemon event on to the interface, in order per connection.
+fn forward_events(app: AppHandle) -> std::io::Result<()> {
+    let _ = fs::remove_file(APP_SOCKET);
+    let listener = UnixListener::bind(APP_SOCKET)?;
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let app = app.clone();
+            // Transcription holds its connection open, so each one gets a thread.
+            thread::spawn(move || {
+                for line in BufReader::new(stream).lines().map_while(Result::ok) {
+                    if let Ok(event) = serde_json::from_str::<serde_json::Value>(&line) {
+                        let _ = app.emit("gideon-event", event);
+                    }
                 }
-            }
+            });
         }
-        "agent_status" => {
-            if let Some(window) = app_handle.get_webview_window("main") {
-                let _ = window.emit("agent-status", payload);
-            }
-        }
-        "agent_response" => {
-            if let Some(window) = app_handle.get_webview_window("main") {
-                let _ = window.emit("agent-response", payload);
-            }
-        }
-        "agent_delta" => {
-            if let Some(window) = app_handle.get_webview_window("main") {
-                let _ = window.emit("agent-delta", payload);
-            }
-        }
-        "tts_state" => {
-            if let Some(window) = app_handle.get_webview_window("main") {
-                let _ = window.emit("tts-state", payload);
-            }
-        }
-        _ => {}
-    }
-}
-
-#[tauri::command]
-fn hide_window(app_handle: tauri::AppHandle) -> Result<(), String> {
-    if let Some(window) = app_handle.get_webview_window("main") {
-        window.hide().map_err(|e| e.to_string())?;
-    }
+    });
     Ok(())
 }
 
 #[tauri::command]
-fn trigger_voice_route() -> Result<String, String> {
-    trigger_voice_routing();
-    Ok("Voice routing script dispatched".to_string())
+fn resize_notch(app: AppHandle, width: i32, height: i32, open: bool) -> Result<(), String> {
+    let window = app.get_webview_window("main").ok_or("No window")?;
+    app.run_on_main_thread(move || {
+        if let Err(e) = notch::place(&window, width, height, open) {
+            eprintln!("Couldn't resize the notch: {e}");
+        }
+    })
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn stop_voice_route() -> Result<String, String> {
-    let script = get_voice_script_path();
-    if script.exists() {
-        let _ = Command::new("bash")
-            .arg(script)
-            .arg("stop")
-            .spawn();
-    }
-    Ok("Voice capture terminated".to_string())
+fn start_listening() -> Result<(), String> {
+    run_script("voice_route.sh", &["start"])
 }
 
 #[tauri::command]
-fn submit_agy_prompt(app_handle: tauri::AppHandle, prompt: String) -> Result<String, String> {
-    if let Some(window) = app_handle.get_webview_window("main") {
-        let _ = window.emit(
-            "agent-status",
-            serde_json::json!({
-                "status": "[Analyzing prompt & planning strategy...]",
-                "prompt": &prompt,
-                "is_busy": true
-            }),
-        );
-    }
-
-    let script = PathBuf::from("/home/cryptic/projects/gideon/.venv/bin/python");
-    let bridge = PathBuf::from("/home/cryptic/projects/gideon/daemon/agy_bridge.py");
-    if script.exists() && bridge.exists() {
-        let _ = Command::new(script)
-            .arg(bridge)
-            .arg("--prompt")
-            .arg(&prompt)
-            .spawn();
-    }
-    Ok("Prompt forwarded to agy agent".to_string())
+fn stop_listening() -> Result<(), String> {
+    run_script("voice_route.sh", &["stop"])
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// Stops the microphone, the agent and speech.
+#[tauri::command]
+fn stop_everything() -> Result<(), String> {
+    run_script("emergency_stop.sh", &[])
+}
+
+#[tauri::command]
+fn send_prompt(prompt: String) -> Result<(), String> {
+    let message = serde_json::json!({ "action": "prompt", "prompt": prompt });
+    UnixStream::connect(AGENT_SOCKET)
+        .and_then(|mut socket| writeln!(socket, "{message}"))
+        .map_err(|_| "The agent isn't running. Start it with scripts/start_all.sh.".to_string())
+}
+
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
-            let app_handle = app.handle().clone();
-
-            // Spawn background thread to listen on Unix domain socket for wake-word daemon
-            std::thread::spawn(move || {
-                let socket_path = Path::new(SOCKET_PATH);
-                if socket_path.exists() {
-                    let _ = fs::remove_file(socket_path);
-                }
-
-                if let Ok(listener) = UnixListener::bind(socket_path) {
-                    for stream in listener.incoming() {
-                        if let Ok(stream) = stream {
-                            let mut reader = BufReader::new(stream);
-                            let mut line = String::new();
-                            if reader.read_line(&mut line).is_ok() && !line.is_empty() {
-                                handle_incoming_ipc(&app_handle, &line);
-                            }
-                        }
-                    }
-                }
-            });
-
+            forward_events(app.handle().clone())?;
+            let window = app.get_webview_window("main").ok_or("No window")?;
+            notch::setup(&window)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            hide_window,
-            trigger_voice_route,
-            stop_voice_route,
-            submit_agy_prompt
+            resize_notch,
+            start_listening,
+            stop_listening,
+            stop_everything,
+            send_prompt
         ])
         .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .expect("error while running Gideon");
 }

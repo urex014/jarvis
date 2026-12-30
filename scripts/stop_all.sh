@@ -5,13 +5,13 @@
 
 set -euo pipefail
 
-echo "Concealing HUD and terminating Gideon background daemons..."
+echo "Stopping Gideon..."
 
 # Stop voice recording and STT
-bash /home/cryptic/projects/gideon/scripts/voice_route.sh stop >/dev/null 2>&1 || true
+bash "$(dirname "${BASH_SOURCE[0]}")/voice_route.sh" stop >/dev/null 2>&1 || true
 
 # Kill daemons
-pkill -f "daemon/overlay_window.py" 2>/dev/null || true
+pkill -x gideon-ui 2>/dev/null || true
 pkill -f "daemon/wake_word_daemon.py" 2>/dev/null || true
 pkill -f "daemon/agy_bridge.py" 2>/dev/null || true
 pkill -f "daemon/transcription_service.py" 2>/dev/null || true

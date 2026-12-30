@@ -8,11 +8,12 @@ emits real-time state telemetry to Tauri, and plays audio through system speaker
 import os
 import json
 import time
-import socket
 import logging
 import argparse
 import subprocess
 from pathlib import Path
+
+from ipc import APP_SOCKET, AppConnection
 
 logging.basicConfig(
     level=logging.INFO,
@@ -21,31 +22,10 @@ logging.basicConfig(
 )
 logger = logging.getLogger("GideonTTS")
 
-DEFAULT_SOCKET_PATH = "/tmp/gideon.sock"
 DEFAULT_PIPER_MODEL = os.path.expanduser("~/.cache/piper/en_GB-alan-medium.onnx")
 OUTPUT_WAV = "/tmp/gideon_tts_output.wav"
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 PIPER_BIN = PROJECT_DIR / ".venv" / "bin" / "piper"
-
-def send_ipc_event(socket_path: str, event_type: str, data: dict) -> bool:
-    """Sends event to Tauri Unix domain socket."""
-    if not os.path.exists(socket_path):
-        return False
-    try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-            client.settimeout(1.0)
-            client.connect(socket_path)
-            payload = {
-                "event": event_type,
-                "timestamp": int(time.time() * 1000),
-                **data
-            }
-            msg = json.dumps(payload) + "\n"
-            client.sendall(msg.encode("utf-8"))
-            return True
-    except Exception as e:
-        logger.debug("IPC send error: %s", e)
-        return False
 
 def clean_text_for_speech(raw_text: str, max_sentences: int = 2, max_words: int = 30) -> str:
     """Strips markdown and limits output to at most 1-2 concise sentences for speech."""
@@ -169,7 +149,7 @@ def stream_piper_speech(text: str, model_path: str) -> bool:
         logger.warning("Direct streaming playback error: %s", e)
         return False
 
-def speak_text(text: str, socket_path: str = DEFAULT_SOCKET_PATH, model_path: str = DEFAULT_PIPER_MODEL):
+def speak_text(text: str, socket_path: str = APP_SOCKET, model_path: str = DEFAULT_PIPER_MODEL):
     """Coordinates the full TTS synthesis, status dispatch, and playback cycle."""
     clean_text = clean_text_for_speech(text)
     if not clean_text:
@@ -178,6 +158,7 @@ def speak_text(text: str, socket_path: str = DEFAULT_SOCKET_PATH, model_path: st
 
     logger.info("Synthesizing speech for: '%s'", clean_text)
 
+    app = AppConnection(socket_path)
     speaking_flag = "/tmp/gideon_is_speaking"
     try:
         with open(speaking_flag, "w") as f:
@@ -187,9 +168,8 @@ def speak_text(text: str, socket_path: str = DEFAULT_SOCKET_PATH, model_path: st
 
     try:
         # Notify UI of active speech state: [Speaking...]
-        send_ipc_event(socket_path, "tts_state", {
+        app.send_event("tts_state", {
             "state": "speaking",
-            "status": "[Speaking...]",
             "text": clean_text
         })
 
@@ -211,16 +191,15 @@ def speak_text(text: str, socket_path: str = DEFAULT_SOCKET_PATH, model_path: st
 
     # Notify UI that audio playback has finished -> triggers auto-hide logic
     logger.info("Audio playback complete. Emitting finished event to initiate auto-hide timer.")
-    send_ipc_event(socket_path, "tts_state", {
+    app.send_event("tts_state", {
         "state": "finished",
-        "status": "[Systems nominal // Awaiting directive]",
         "text": clean_text
     })
 
 def main():
     parser = argparse.ArgumentParser(description="Gideon Text-to-Speech Engine & Playback")
     parser.add_argument("text", nargs="?", default="All systems nominal, Sir. Awaiting your directive.", help="Text to speak")
-    parser.add_argument("--socket-path", default=DEFAULT_SOCKET_PATH, help="Tauri Unix domain socket path")
+    parser.add_argument("--socket-path", default=APP_SOCKET, help="Tauri Unix domain socket path")
     parser.add_argument("--model-path", default=DEFAULT_PIPER_MODEL, help="Path to Piper ONNX model")
 
     args = parser.parse_args()

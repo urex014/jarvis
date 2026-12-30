@@ -5,7 +5,7 @@
 # ==============================================================================
 
 # 1. Stop active microphone capture immediately
-bash /home/cryptic/projects/gideon/scripts/voice_route.sh stop >/dev/null 2>&1 || true
+bash "$(dirname "${BASH_SOURCE[0]}")/voice_route.sh" stop >/dev/null 2>&1 || true
 
 # 2. Kill audio players immediately
 pkill -9 paplay 2>/dev/null || true
@@ -20,7 +20,7 @@ pkill -9 -f "daemon/tts_service.py" 2>/dev/null || true
 # 3. Clear speaking state flag
 rm -f /tmp/gideon_is_speaking
 
-# 4. Notify bridge and overlay sockets
+# 4. Tell the bridge, which stops the agent and updates the notch
 python3 -c "
 import socket, json
 for s_path in ['/tmp/gideon.sock', '/tmp/gideon_agent.sock']:

@@ -12,7 +12,7 @@ AUDIO_FIFO="${RUNTIME_DIR}/gideon_audio_stream.raw"
 PID_FILE="${RUNTIME_DIR}/gideon_voice_recorder.pid"
 STT_PID_FILE="${RUNTIME_DIR}/gideon_voice_stt.pid"
 LOG_FILE="${RUNTIME_DIR}/gideon_voice_route.log"
-PROJECT_DIR="/home/cryptic/projects/gideon"
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PYTHON_BIN="${PROJECT_DIR}/.venv/bin/python"
 
 log() {
