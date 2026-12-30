@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-J.A.R.V.I.S. Wake Word Detection Daemon
-Continuously listens for "Jarvis" / "Hey Jarvis" offline using Vosk.
+Gideon Wake Word Detection Daemon
+Continuously listens for "Gideon" / "Hey Gideon" offline using Vosk.
 Emits IPC events to Tauri via Unix domain socket and triggers /voice routing.
 """
 
@@ -20,12 +20,12 @@ from pathlib import Path
 # Configure logging
 logging.basicConfig(
     level=logging.INFO,
-    format="[%(asctime)s] [%(levelname)s] [J.A.R.V.I.S. WAKE] %(message)s",
+    format="[%(asctime)s] [%(levelname)s] [GIDEON WAKE] %(message)s",
     datefmt="%Y-%m-%d %H:%M:%S"
 )
-logger = logging.getLogger("JarvisWakeDaemon")
+logger = logging.getLogger("GideonWakeDaemon")
 
-DEFAULT_SOCKET_PATH = "/tmp/jarvis.sock"
+DEFAULT_SOCKET_PATH = "/tmp/gideon.sock"
 DEFAULT_MODEL_DIR = os.path.expanduser("~/.cache/vosk/vosk-model-small-en-us-0.15")
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_VOICE_SCRIPT = str(PROJECT_ROOT / "scripts" / "voice_route.sh")
@@ -63,7 +63,7 @@ def notify_tauri_overlay(socket_path: str, phrase: str) -> bool:
     raw = (json.dumps(payload) + "\n").encode("utf-8")
     sent = False
 
-    for target in [socket_path, "/tmp/jarvis_agent.sock"]:
+    for target in [socket_path, "/tmp/gideon_agent.sock"]:
         if os.path.exists(target):
             try:
                 with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
@@ -107,12 +107,12 @@ def run_daemon(model_path: str, socket_path: str, voice_script: str, device=None
         model = Model(model_path)
 
     # Constrain grammar to wake words + stop directives + unk (avoiding single-phoneme ambiguities like halt)
-    grammar = '["jarvis", "hey jarvis", "stop", "cancel", "quiet", "shut up", "jarvis stop", "[unk]"]'
+    grammar = '["gideon", "hey gideon", "stop", "cancel", "quiet", "shut up", "gideon stop", "[unk]"]'
     samplerate = 16000
     recognizer = KaldiRecognizer(model, samplerate, grammar)
     recognizer.SetWords(False)
 
-    logger.info("Wake & stop grammar loaded: 'jarvis', 'hey jarvis', 'stop', 'cancel', 'quiet', 'shut up', 'jarvis stop'.")
+    logger.info("Wake & stop grammar loaded: 'gideon', 'hey gideon', 'stop', 'cancel', 'quiet', 'shut up', 'gideon stop'.")
     logger.info("Opening audio input stream at %d Hz...", samplerate)
 
     cooldown_seconds = 2.0
@@ -127,7 +127,7 @@ def run_daemon(model_path: str, socket_path: str, voice_script: str, device=None
             channels=1,
             callback=audio_callback
         ):
-            logger.info("J.A.R.V.I.S. is listening. Standing by for wake directives, Sir.")
+            logger.info("Gideon is listening. Standing by for wake directives, Sir.")
             while running:
                 try:
                     data = audio_queue.get(timeout=0.5)
@@ -137,11 +137,11 @@ def run_daemon(model_path: str, socket_path: str, voice_script: str, device=None
                 if recognizer.AcceptWaveform(data):
                     res = json.loads(recognizer.Result())
                     text = res.get("text", "").strip().lower()
-                    if text in ("stop", "cancel", "quiet", "shut up", "jarvis stop"):
+                    if text in ("stop", "cancel", "quiet", "shut up", "gideon stop"):
                         logger.info(">>> STOP DIRECTIVE DETECTED (FULL UTTERANCE): '%s' <<<", text)
                         subprocess.run(["bash", str(PROJECT_ROOT / "scripts" / "emergency_stop.sh")])
                         recognizer.Reset()
-                    elif text in ("jarvis", "hey jarvis"):
+                    elif text in ("gideon", "hey gideon"):
                         now = time.time()
                         if now - last_trigger_time > cooldown_seconds:
                             last_trigger_time = now
@@ -154,14 +154,14 @@ def run_daemon(model_path: str, socket_path: str, voice_script: str, device=None
                 else:
                     # Check partial result only for clear, multi-word or unambiguous phrases
                     # NEVER trigger on 1-syllable partial tokens (like 'stop' which triggers on 's' in 'Sir' or 'systems')
-                    if not os.path.exists("/tmp/jarvis_is_speaking"):
+                    if not os.path.exists("/tmp/gideon_is_speaking"):
                         partial = json.loads(recognizer.PartialResult())
                         partial_text = partial.get("partial", "").strip().lower()
-                        if partial_text in ("shut up", "jarvis stop"):
+                        if partial_text in ("shut up", "gideon stop"):
                             logger.info(">>> STOP DIRECTIVE DETECTED (PARTIAL): '%s' <<<", partial_text)
                             recognizer.Reset()
                             subprocess.run(["bash", str(PROJECT_ROOT / "scripts" / "emergency_stop.sh")])
-                        elif partial_text in ("jarvis", "hey jarvis"):
+                        elif partial_text in ("gideon", "hey gideon"):
                             now = time.time()
                             if now - last_trigger_time > cooldown_seconds:
                                 last_trigger_time = now
@@ -175,7 +175,7 @@ def run_daemon(model_path: str, socket_path: str, voice_script: str, device=None
         logger.error("Audio stream failure: %s", e)
         raise
 
-def simulate_detection(socket_path: str, voice_script: str, phrase: str = "jarvis"):
+def simulate_detection(socket_path: str, voice_script: str, phrase: str = "gideon"):
     logger.info("Running wake-word simulation test...")
     logger.info("Target socket: %s", socket_path)
     logger.info("Simulated phrase: '%s'", phrase)
@@ -191,13 +191,13 @@ def simulate_detection(socket_path: str, voice_script: str, phrase: str = "jarvi
         logger.info("Simulation completed (Tauri socket unreachable or not open yet).")
 
 def main():
-    parser = argparse.ArgumentParser(description="J.A.R.V.I.S. Background Wake Word Daemon")
+    parser = argparse.ArgumentParser(description="Gideon Background Wake Word Daemon")
     parser.add_argument("--model-path", default=DEFAULT_MODEL_DIR, help="Path to Vosk model")
     parser.add_argument("--socket-path", default=DEFAULT_SOCKET_PATH, help="Unix domain socket path")
     parser.add_argument("--voice-script", default=DEFAULT_VOICE_SCRIPT, help="Path to voice route script")
     parser.add_argument("--device", type=int, default=None, help="Audio input device index")
     parser.add_argument("--simulate", action="store_true", help="Simulate wake detection for testing")
-    parser.add_argument("--phrase", default="jarvis", help="Phrase to simulate ('jarvis' or 'hey jarvis')")
+    parser.add_argument("--phrase", default="gideon", help="Phrase to simulate ('gideon' or 'hey gideon')")
 
     args = parser.parse_args()
 

@@ -144,7 +144,7 @@ export default function App() {
           if (!data || !data.event) return;
           if (data.event === "wake_word") {
             cancelAutoHideTimer();
-            const phrase = data.phrase || "jarvis";
+            const phrase = data.phrase || "gideon";
             setDetectedPhrase(phrase);
             setIsVisible(true);
             setIsListening(true);
@@ -211,7 +211,7 @@ export default function App() {
         };
 
         // Also expose event hook to window for native webview dispatch
-        (window as any).__JARVIS_DISPATCH__ = handleEventData;
+        (window as any).__GIDEON_DISPATCH__ = handleEventData;
 
         ws.onclose = () => {
           if (isMounted) {
@@ -278,7 +278,7 @@ export default function App() {
         // 1. Wake word detection: resets auto-hide and unhides window
         const unlistenWake = await listen<WakeWordPayload>("wake-word-detected", (event) => {
           cancelAutoHideTimer();
-          const phrase = event.payload?.phrase || "jarvis";
+          const phrase = event.payload?.phrase || "gideon";
           setDetectedPhrase(phrase);
           setIsVisible(true);
           setIsListening(true);
@@ -485,10 +485,10 @@ export default function App() {
   const handleSimulateWake = async () => {
     setIsVisible(true);
     setIsListening(true);
-    setDetectedPhrase("jarvis");
-    setStatusMessage('SIMULATED WAKE: "JARVIS" // ROUTING MICROPHONE STREAM');
+    setDetectedPhrase("gideon");
+    setStatusMessage('SIMULATED WAKE: "GIDEON" // ROUTING MICROPHONE STREAM');
     try {
-      await invoke("trigger_wake_word", { phrase: "jarvis" });
+      await invoke("trigger_wake_word", { phrase: "gideon" });
     } catch {
       // Fallback
     }
@@ -517,7 +517,7 @@ export default function App() {
     setStatusMessage("STREAMING TEST: DISPATCHING SIMULATED TOKENS");
 
     const sampleTokens = [
-      "Jarvis,",
+      "Gideon,",
       "inspect",
       "project",
       "status",
@@ -683,7 +683,7 @@ export default function App() {
               ></span>
             </span>
             <span className="text-xs font-mono font-semibold tracking-widest text-cyan-400 uppercase">
-              J.A.R.V.I.S. // NEURAL INTERFACE
+              GIDEON // NEURAL INTERFACE
             </span>
           </div>
           <div className="flex items-center gap-3">
@@ -857,7 +857,7 @@ export default function App() {
               </span>
             ) : !transcribedFinal ? (
               <span className="text-slate-500 italic font-light text-xs">
-                Awaiting acoustic input... Say &quot;Jarvis&quot; to speak.
+                Awaiting acoustic input... Say &quot;Gideon&quot; to speak.
               </span>
             ) : (
               <span className="inline-block w-2 h-4 ml-1 bg-white/40 animate-pulse align-middle"></span>
@@ -870,7 +870,7 @@ export default function App() {
           <div className="relative rounded-xl bg-cyan-950/30 border border-cyan-500/30 p-4 backdrop-blur-md shadow-xl text-slate-100 flex flex-col gap-2">
             <div className="flex items-center justify-between border-b border-cyan-500/20 pb-2">
               <span className="text-[10px] font-mono uppercase tracking-widest text-cyan-400 font-semibold">
-                J.A.R.V.I.S. Response
+                Gideon Response
               </span>
               <button
                 onClick={handleClearAgentResponse}

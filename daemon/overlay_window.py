@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-J.A.R.V.I.S. Desktop HUD Overlay Runner
+Gideon Desktop HUD Overlay Runner
 Uses native Gtk 3.0 + WebKit2 to render the transparent, borderless, floating React UI
-on Wayland / GNOME / Hyprland. Listens on /tmp/jarvis.sock for IPC commands and controls
+on Wayland / GNOME / Hyprland. Listens on /tmp/gideon.sock for IPC commands and controls
 window visibility and live telemetry rendering.
 """
 
@@ -19,10 +19,10 @@ from pathlib import Path
 # Configure logging
 logging.basicConfig(
     level=logging.INFO,
-    format="[%(asctime)s] [%(levelname)s] [J.A.R.V.I.S. OVERLAY] %(message)s",
+    format="[%(asctime)s] [%(levelname)s] [GIDEON OVERLAY] %(message)s",
     datefmt="%Y-%m-%d %H:%M:%S"
 )
-logger = logging.getLogger("JarvisOverlay")
+logger = logging.getLogger("GideonOverlay")
 
 import gi
 gi.require_version("Gtk", "3.0")
@@ -32,13 +32,13 @@ from gi.repository import Gtk, Gdk, GLib, WebKit2
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DIST_INDEX = PROJECT_ROOT / "dist" / "index.html"
-SOCKET_PATH = "/tmp/jarvis.sock"
+SOCKET_PATH = "/tmp/gideon.sock"
 
-class JarvisOverlayWindow(Gtk.Window):
+class GideonOverlayWindow(Gtk.Window):
     def __init__(self, start_visible: bool = True):
-        super().__init__(title="Jarvis Overlay")
-        self.set_role("jarvis-ui")
-        self.set_wmclass("jarvis-ui", "jarvis-ui")
+        super().__init__(title="Gideon Overlay")
+        self.set_role("gideon-ui")
+        self.set_wmclass("gideon-ui", "gideon-ui")
         
         # Transparent, borderless, floating configuration
         self.set_decorated(False)
@@ -98,22 +98,22 @@ class JarvisOverlayWindow(Gtk.Window):
         return False
 
     def show_overlay(self):
-        logger.info("Displaying J.A.R.V.I.S. HUD overlay.")
+        logger.info("Displaying Gideon HUD overlay.")
         self.show_all()
         self.present()
         self.dispatch_js_event({"event": "window_shown", "timestamp": int(time.time() * 1000)})
 
     def hide_overlay(self):
-        logger.info("Concealing J.A.R.V.I.S. HUD overlay.")
+        logger.info("Concealing Gideon HUD overlay.")
         self.hide()
 
     def dispatch_js_event(self, payload: dict):
         raw_json = json.dumps(payload)
         script = f"""
-        if (window.__JARVIS_DISPATCH__) {{
-            window.__JARVIS_DISPATCH__({raw_json});
+        if (window.__GIDEON_DISPATCH__) {{
+            window.__GIDEON_DISPATCH__({raw_json});
         }} else {{
-            window.dispatchEvent(new CustomEvent('jarvis-event', {{ detail: {raw_json} }}));
+            window.dispatchEvent(new CustomEvent('gideon-event', {{ detail: {raw_json} }}));
         }}
         """
         try:
@@ -121,8 +121,8 @@ class JarvisOverlayWindow(Gtk.Window):
         except Exception as e:
             logger.debug("Failed evaluating JS: %s", e)
 
-def run_socket_listener(window: JarvisOverlayWindow, socket_path: str):
-    """Background listener on /tmp/jarvis.sock to handle IPC triggers."""
+def run_socket_listener(window: GideonOverlayWindow, socket_path: str):
+    """Background listener on /tmp/gideon.sock to handle IPC triggers."""
     if os.path.exists(socket_path):
         try:
             os.remove(socket_path)
@@ -166,7 +166,7 @@ def run_socket_listener(window: JarvisOverlayWindow, socket_path: str):
 
 def main():
     start_visible = "--hidden" not in sys.argv
-    app = JarvisOverlayWindow(start_visible=start_visible)
+    app = GideonOverlayWindow(start_visible=start_visible)
 
     # Start socket listener thread
     sock_thread = threading.Thread(
@@ -176,7 +176,7 @@ def main():
     )
     sock_thread.start()
 
-    logger.info("J.A.R.V.I.S. Desktop HUD Overlay initialized successfully, Sir.")
+    logger.info("Gideon Desktop HUD Overlay initialized successfully, Sir.")
     try:
         Gtk.main()
     except KeyboardInterrupt:

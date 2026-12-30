@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-J.A.R.V.I.S. Real-Time Speech-to-Text (STT) Transcription Service
+Gideon Real-Time Speech-to-Text (STT) Transcription Service
 Pipes raw microphone audio (PipeWire FIFO or direct capture) into a local
 low-latency model (Vosk) or cloud API (Deepgram), streaming tokens to Tauri.
 """
@@ -20,16 +20,16 @@ from pathlib import Path
 
 logging.basicConfig(
     level=logging.INFO,
-    format="[%(asctime)s] [%(levelname)s] [J.A.R.V.I.S. STT] %(message)s",
+    format="[%(asctime)s] [%(levelname)s] [GIDEON STT] %(message)s",
     datefmt="%Y-%m-%d %H:%M:%S"
 )
-logger = logging.getLogger("JarvisSTT")
+logger = logging.getLogger("GideonSTT")
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_SOCKET_PATH = "/tmp/jarvis.sock"
+DEFAULT_SOCKET_PATH = "/tmp/gideon.sock"
 DEFAULT_MODEL_DIR = os.path.expanduser("~/.cache/vosk/vosk-model-small-en-us-0.15")
 RUNTIME_DIR = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
-DEFAULT_AUDIO_FIFO = os.path.join(RUNTIME_DIR, "jarvis_audio_stream.raw")
+DEFAULT_AUDIO_FIFO = os.path.join(RUNTIME_DIR, "gideon_audio_stream.raw")
 
 running = True
 
@@ -163,7 +163,7 @@ def run_vosk_fifo_stream(model_path: str, fifo_path: str, ipc: IPCClient):
             running = False
             return True
 
-        if os.path.exists("/tmp/jarvis_is_speaking"):
+        if os.path.exists("/tmp/gideon_is_speaking"):
             logger.debug("TTS active; discarding speaker acoustic feedback: '%s'", final_text)
             return False
 
@@ -172,7 +172,7 @@ def run_vosk_fifo_stream(model_path: str, fifo_path: str, ipc: IPCClient):
             "result": result_meta or []
         })
 
-        clean_prompt = re.sub(r'^(hey\s+)?jarvis\s*,?\s*', '', final_text, flags=re.IGNORECASE).strip()
+        clean_prompt = re.sub(r'^(hey\s+)?gideon\s*,?\s*', '', final_text, flags=re.IGNORECASE).strip()
         words = clean_prompt.split()
         is_noise = len(words) == 0 or (len(words) == 1 and (
             len(clean_prompt) <= 2 or clean_prompt.lower() in (
@@ -187,11 +187,11 @@ def run_vosk_fifo_stream(model_path: str, fifo_path: str, ipc: IPCClient):
                 "source": "speech_silence_threshold"
             })
             ipc.send_event("stt_state", {"state": "idle"})
-            if os.path.exists("/tmp/jarvis_agent.sock"):
+            if os.path.exists("/tmp/gideon_agent.sock"):
                 try:
                     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as agent_sock:
                         agent_sock.settimeout(1.0)
-                        agent_sock.connect("/tmp/jarvis_agent.sock")
+                        agent_sock.connect("/tmp/gideon_agent.sock")
                         agent_sock.sendall((json.dumps({"action": "prompt", "prompt": clean_prompt}) + "\n").encode("utf-8"))
                         logger.info("Dispatched prompt to agent socket: '%s'", clean_prompt)
                 except Exception as err:
@@ -222,7 +222,7 @@ def run_vosk_fifo_stream(model_path: str, fifo_path: str, ipc: IPCClient):
 
                     # Fast silence auto-commit: only if user spoke a meaningful phrase (>=2 words or known command)
                     if last_partial and (time.time() - last_partial_time >= 0.9):
-                        clean_partial = re.sub(r'^(hey\s+)?jarvis\s*,?\s*', '', last_partial, flags=re.IGNORECASE).strip()
+                        clean_partial = re.sub(r'^(hey\s+)?gideon\s*,?\s*', '', last_partial, flags=re.IGNORECASE).strip()
                         partial_words = clean_partial.split()
                         if len(partial_words) >= 2 or clean_partial.lower() in ("time", "status", "help", "date", "stop"):
                             logger.info("Fast silence threshold reached (0.9s). Finalizing prompt '%s'...", last_partial)
@@ -250,7 +250,7 @@ def run_vosk_fifo_stream(model_path: str, fifo_path: str, ipc: IPCClient):
                         partial_text = partial_res.get("partial", "").strip()
                         if partial_text:
                             # Immediate stop check on unambiguous multi-word partial phrases
-                            if re.search(r'\b(shut up|jarvis stop)\b', partial_text, re.IGNORECASE):
+                            if re.search(r'\b(shut up|gideon stop)\b', partial_text, re.IGNORECASE):
                                 logger.info(">>> STOP DIRECTIVE DETECTED (PARTIAL): '%s' <<<", partial_text)
                                 subprocess.run(["bash", str(PROJECT_ROOT / "scripts" / "emergency_stop.sh")])
                                 subprocess.Popen(["bash", str(PROJECT_ROOT / "scripts" / "voice_route.sh"), "stop"])
@@ -258,7 +258,7 @@ def run_vosk_fifo_stream(model_path: str, fifo_path: str, ipc: IPCClient):
                                 break
 
                             # Discard partial tokens while TTS is playing
-                            if os.path.exists("/tmp/jarvis_is_speaking"):
+                            if os.path.exists("/tmp/gideon_is_speaking"):
                                 continue
 
                             if partial_text != last_partial:
@@ -279,7 +279,7 @@ def run_vosk_fifo_stream(model_path: str, fifo_path: str, ipc: IPCClient):
     ipc.close()
 
 def main():
-    parser = argparse.ArgumentParser(description="J.A.R.V.I.S. Real-Time Speech-to-Text Transcription Service")
+    parser = argparse.ArgumentParser(description="Gideon Real-Time Speech-to-Text Transcription Service")
     parser.add_argument("--model-path", default=DEFAULT_MODEL_DIR, help="Path to Vosk model")
     parser.add_argument("--fifo-path", default=DEFAULT_AUDIO_FIFO, help="Path to audio FIFO stream")
     parser.add_argument("--socket-path", default=DEFAULT_SOCKET_PATH, help="Unix domain socket path for Tauri")
@@ -291,7 +291,7 @@ def main():
     ipc.connect()
 
     if args.simulate is not None:
-        phrase = args.simulate if args.simulate.strip() else "Jarvis, run system diagnostics and display status overlay."
+        phrase = args.simulate if args.simulate.strip() else "Gideon, run system diagnostics and display status overlay."
         stream_simulation(ipc, phrase)
         sys.exit(0)
 

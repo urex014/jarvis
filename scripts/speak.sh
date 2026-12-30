@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# J.A.R.V.I.S. Text-to-Speech Invocation Script
+# Gideon Text-to-Speech Invocation Script
 # ==============================================================================
 
 set -euo pipefail
 
-PROJECT_DIR="/home/cryptic/projects/jarvis"
+PROJECT_DIR="/home/cryptic/projects/gideon"
 PYTHON_BIN="${PROJECT_DIR}/.venv/bin/python"
 
 if [[ $# -eq 0 ]]; then

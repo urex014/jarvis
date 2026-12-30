@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# J.A.R.V.I.S. Emergency Stop & Audio Termination Script
+# Gideon Emergency Stop & Audio Termination Script
 # Halts audio playback, active TTS, and running agent processes immediately.
 # ==============================================================================
 
 # 1. Stop active microphone capture immediately
-bash /home/cryptic/projects/jarvis/scripts/voice_route.sh stop >/dev/null 2>&1 || true
+bash /home/cryptic/projects/gideon/scripts/voice_route.sh stop >/dev/null 2>&1 || true
 
 # 2. Kill audio players immediately
 pkill -9 paplay 2>/dev/null || true
@@ -18,12 +18,12 @@ pkill -9 -f "piper" 2>/dev/null || true
 pkill -9 -f "daemon/tts_service.py" 2>/dev/null || true
 
 # 3. Clear speaking state flag
-rm -f /tmp/jarvis_is_speaking
+rm -f /tmp/gideon_is_speaking
 
 # 4. Notify bridge and overlay sockets
 python3 -c "
 import socket, json
-for s_path in ['/tmp/jarvis.sock', '/tmp/jarvis_agent.sock']:
+for s_path in ['/tmp/gideon.sock', '/tmp/gideon_agent.sock']:
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.settimeout(0.3)
@@ -33,4 +33,4 @@ for s_path in ['/tmp/jarvis.sock', '/tmp/jarvis_agent.sock']:
         pass
 " 2>/dev/null || true
 
-echo "[EMERGENCY_STOP] J.A.R.V.I.S. audio and agent execution halted."
+echo "[EMERGENCY_STOP] Gideon audio and agent execution halted."

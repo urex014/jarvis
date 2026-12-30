@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# J.A.R.V.I.S. Voice Capture & Transcription Routing Script
+# Gideon Voice Capture & Transcription Routing Script
 # Activated upon wake-word detection or direct /voice invocation
 # ==============================================================================
 
 set -euo pipefail
 
 RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp}"
-STATE_FILE="${RUNTIME_DIR}/jarvis_voice_state"
-AUDIO_FIFO="${RUNTIME_DIR}/jarvis_audio_stream.raw"
-PID_FILE="${RUNTIME_DIR}/jarvis_voice_recorder.pid"
-STT_PID_FILE="${RUNTIME_DIR}/jarvis_voice_stt.pid"
-LOG_FILE="${RUNTIME_DIR}/jarvis_voice_route.log"
-PROJECT_DIR="/home/cryptic/projects/jarvis"
+STATE_FILE="${RUNTIME_DIR}/gideon_voice_state"
+AUDIO_FIFO="${RUNTIME_DIR}/gideon_audio_stream.raw"
+PID_FILE="${RUNTIME_DIR}/gideon_voice_recorder.pid"
+STT_PID_FILE="${RUNTIME_DIR}/gideon_voice_stt.pid"
+LOG_FILE="${RUNTIME_DIR}/gideon_voice_route.log"
+PROJECT_DIR="/home/cryptic/projects/gideon"
 PYTHON_BIN="${PROJECT_DIR}/.venv/bin/python"
 
 log() {
@@ -62,7 +62,7 @@ stop_routing() {
         fi
         rm -f "$PID_FILE"
     fi
-    pkill -9 -f "pw-record.*jarvis_audio_stream" 2>/dev/null || true
+    pkill -9 -f "pw-record.*gideon_audio_stream" 2>/dev/null || true
 
     if [[ -f "$STT_PID_FILE" ]]; then
         STT_PID="$(cat "$STT_PID_FILE" 2>/dev/null || true)"

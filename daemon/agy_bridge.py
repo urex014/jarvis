@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-J.A.R.V.I.S. agy Agent Bridge & State Management Daemon
+Gideon agy Agent Bridge & State Management Daemon
 Provides real-time bidirectional WebSocket and IPC channels between the
 agy CLI agent and the Tauri overlay UI, tracking agent process states and
 streaming live telemetry.
@@ -20,14 +20,14 @@ from pathlib import Path
 
 logging.basicConfig(
     level=logging.INFO,
-    format="[%(asctime)s] [%(levelname)s] [J.A.R.V.I.S. AGY-BRIDGE] %(message)s",
+    format="[%(asctime)s] [%(levelname)s] [GIDEON AGY-BRIDGE] %(message)s",
     datefmt="%Y-%m-%d %H:%M:%S"
 )
 logger = logging.getLogger("AgyBridge")
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_SOCKET_PATH = "/tmp/jarvis.sock"
-AGENT_SOCKET_PATH = "/tmp/jarvis_agent.sock"
+DEFAULT_SOCKET_PATH = "/tmp/gideon.sock"
+AGENT_SOCKET_PATH = "/tmp/gideon_agent.sock"
 WS_HOST = "127.0.0.1"
 WS_PORT = 9002
 
@@ -124,9 +124,9 @@ async def stop_all_execution(socket_path: str):
     for p in ["paplay", "pw-play", "aplay"]:
         subprocess.run(["pkill", "-9", p], capture_output=True)
 
-    if os.path.exists("/tmp/jarvis_is_speaking"):
+    if os.path.exists("/tmp/gideon_is_speaking"):
         try:
-            os.remove("/tmp/jarvis_is_speaking")
+            os.remove("/tmp/gideon_is_speaking")
         except Exception:
             pass
 
@@ -181,7 +181,7 @@ async def execute_agy_prompt(prompt: str, socket_path: str):
             *cmd,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
-            cwd="/home/cryptic/projects/jarvis"
+            cwd="/home/cryptic/projects/gideon"
         )
         current_agy_process = process
 
@@ -315,7 +315,7 @@ async def simulate_agent_flow(prompt: str, socket_path: str):
     logger.info("Simulated agy workflow completed successfully.")
 
 async def start_unix_listener(agent_sock_path: str, tauri_sock_path: str):
-    """Listens on /tmp/jarvis_agent.sock for prompts from Tauri or transcription daemon."""
+    """Listens on /tmp/gideon_agent.sock for prompts from Tauri or transcription daemon."""
     if os.path.exists(agent_sock_path):
         try:
             os.remove(agent_sock_path)
@@ -357,7 +357,7 @@ async def start_websocket_server(host: str, port: int, tauri_sock_path: str):
         try:
             await websocket.send(json.dumps({
                 "event": "connected",
-                "message": "Connected to J.A.R.V.I.S. agy agent bridge",
+                "message": "Connected to Gideon agy agent bridge",
                 "timestamp": int(time.time() * 1000)
             }))
             async for message in websocket:
@@ -401,7 +401,7 @@ async def main_async(args):
     unix_server = await start_unix_listener(args.agent_socket, args.socket_path)
     ws_server = await start_websocket_server(args.ws_host, args.ws_port, args.socket_path)
 
-    logger.info("J.A.R.V.I.S. agy Bridge Daemon operational. Standing by for handoffs, Sir.")
+    logger.info("Gideon agy Bridge Daemon operational. Standing by for handoffs, Sir.")
 
     try:
         while running:
@@ -416,7 +416,7 @@ async def main_async(args):
                 pass
 
 def main():
-    parser = argparse.ArgumentParser(description="J.A.R.V.I.S. agy Agent Bridge & State Management")
+    parser = argparse.ArgumentParser(description="Gideon agy Agent Bridge & State Management")
     parser.add_argument("--socket-path", default=DEFAULT_SOCKET_PATH, help="Tauri Unix domain socket path")
     parser.add_argument("--agent-socket", default=AGENT_SOCKET_PATH, help="Agent Unix domain socket path")
     parser.add_argument("--ws-host", default=WS_HOST, help="WebSocket server host")

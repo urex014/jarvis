@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-J.A.R.V.I.S. Voice Synthesis (TTS) & Playback Service
+Gideon Voice Synthesis (TTS) & Playback Service
 Synthesizes speech using local Piper (British model) or ElevenLabs API,
 emits real-time state telemetry to Tauri, and plays audio through system speakers.
 """
@@ -17,14 +17,14 @@ from pathlib import Path
 
 logging.basicConfig(
     level=logging.INFO,
-    format="[%(asctime)s] [%(levelname)s] [J.A.R.V.I.S. TTS] %(message)s",
+    format="[%(asctime)s] [%(levelname)s] [GIDEON TTS] %(message)s",
     datefmt="%Y-%m-%d %H:%M:%S"
 )
-logger = logging.getLogger("JarvisTTS")
+logger = logging.getLogger("GideonTTS")
 
-DEFAULT_SOCKET_PATH = "/tmp/jarvis.sock"
+DEFAULT_SOCKET_PATH = "/tmp/gideon.sock"
 DEFAULT_PIPER_MODEL = os.path.expanduser("~/.cache/piper/en_GB-alan-medium.onnx")
-OUTPUT_WAV = "/tmp/jarvis_tts_output.wav"
+OUTPUT_WAV = "/tmp/gideon_tts_output.wav"
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 PIPER_BIN = PROJECT_DIR / ".venv" / "bin" / "piper"
 
@@ -205,7 +205,7 @@ def speak_text(text: str, socket_path: str = DEFAULT_SOCKET_PATH, model_path: st
 
     logger.info("Synthesizing speech for: '%s'", clean_text)
 
-    speaking_flag = "/tmp/jarvis_is_speaking"
+    speaking_flag = "/tmp/gideon_is_speaking"
     try:
         with open(speaking_flag, "w") as f:
             f.write(str(os.getpid()))
@@ -261,7 +261,7 @@ def simulate_tts(socket_path: str, text: str):
     })
 
 def main():
-    parser = argparse.ArgumentParser(description="J.A.R.V.I.S. Text-to-Speech Engine & Playback")
+    parser = argparse.ArgumentParser(description="Gideon Text-to-Speech Engine & Playback")
     parser.add_argument("text", nargs="?", default="All systems nominal, Sir. Awaiting your directive.", help="Text to speak")
     parser.add_argument("--socket-path", default=DEFAULT_SOCKET_PATH, help="Tauri Unix domain socket path")
     parser.add_argument("--model-path", default=DEFAULT_PIPER_MODEL, help="Path to Piper ONNX model")

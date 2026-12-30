@@ -1,0 +1,14 @@
+[Unit]
+Description=Gideon agy Agent Bridge Daemon
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/cryptic/projects/gideon
+ExecStart=/home/cryptic/projects/gideon/.venv/bin/python /home/cryptic/projects/gideon/daemon/agy_bridge.py
+Restart=always
+RestartSec=3
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=default.target

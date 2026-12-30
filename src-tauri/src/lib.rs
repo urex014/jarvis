@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use tauri::{Emitter, Manager};
 
-const SOCKET_PATH: &str = "/tmp/jarvis.sock";
+const SOCKET_PATH: &str = "/tmp/gideon.sock";
 
 fn get_voice_script_path() -> PathBuf {
     if let Ok(cwd) = std::env::current_dir() {
@@ -14,7 +14,7 @@ fn get_voice_script_path() -> PathBuf {
             return local_script;
         }
     }
-    PathBuf::from("/home/cryptic/projects/jarvis/scripts/voice_route.sh")
+    PathBuf::from("/home/cryptic/projects/gideon/scripts/voice_route.sh")
 }
 
 fn trigger_voice_routing() {
@@ -40,7 +40,7 @@ fn handle_incoming_ipc(app_handle: &tauri::AppHandle, line: &str) {
             let phrase = payload
                 .get("phrase")
                 .and_then(|p| p.as_str())
-                .unwrap_or("jarvis");
+                .unwrap_or("gideon");
 
             if let Some(window) = app_handle.get_webview_window("main") {
                 let _ = window.show();
@@ -86,8 +86,8 @@ fn handle_incoming_ipc(app_handle: &tauri::AppHandle, line: &str) {
                 );
             }
             if let Some(prompt) = payload.get("prompt").and_then(|p| p.as_str()) {
-                let script = PathBuf::from("/home/cryptic/projects/jarvis/.venv/bin/python");
-                let bridge = PathBuf::from("/home/cryptic/projects/jarvis/daemon/agy_bridge.py");
+                let script = PathBuf::from("/home/cryptic/projects/gideon/.venv/bin/python");
+                let bridge = PathBuf::from("/home/cryptic/projects/gideon/daemon/agy_bridge.py");
                 if script.exists() && bridge.exists() {
                     let _ = Command::new(script)
                         .arg(bridge)
@@ -131,7 +131,7 @@ fn hide_window(app_handle: tauri::AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 fn trigger_wake_word(app_handle: tauri::AppHandle, phrase: Option<String>) -> Result<(), String> {
-    let phrase_str = phrase.unwrap_or_else(|| "jarvis".to_string());
+    let phrase_str = phrase.unwrap_or_else(|| "gideon".to_string());
     if let Some(window) = app_handle.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
@@ -193,7 +193,7 @@ fn push_stt_token(
 
 #[tauri::command]
 fn get_voice_status() -> Result<String, String> {
-    let state_file = Path::new("/tmp/jarvis_voice_state");
+    let state_file = Path::new("/tmp/gideon_voice_state");
     if state_file.exists() {
         fs::read_to_string(state_file)
             .map(|s| s.trim().to_string())
@@ -216,8 +216,8 @@ fn submit_agy_prompt(app_handle: tauri::AppHandle, prompt: String) -> Result<Str
         );
     }
 
-    let script = PathBuf::from("/home/cryptic/projects/jarvis/.venv/bin/python");
-    let bridge = PathBuf::from("/home/cryptic/projects/jarvis/daemon/agy_bridge.py");
+    let script = PathBuf::from("/home/cryptic/projects/gideon/.venv/bin/python");
+    let bridge = PathBuf::from("/home/cryptic/projects/gideon/daemon/agy_bridge.py");
     if script.exists() && bridge.exists() {
         let _ = Command::new(script)
             .arg(bridge)
@@ -230,8 +230,8 @@ fn submit_agy_prompt(app_handle: tauri::AppHandle, prompt: String) -> Result<Str
 
 #[tauri::command]
 fn simulate_agy_workflow(prompt: Option<String>) -> Result<String, String> {
-    let script = PathBuf::from("/home/cryptic/projects/jarvis/.venv/bin/python");
-    let bridge = PathBuf::from("/home/cryptic/projects/jarvis/daemon/agy_bridge.py");
+    let script = PathBuf::from("/home/cryptic/projects/gideon/.venv/bin/python");
+    let bridge = PathBuf::from("/home/cryptic/projects/gideon/daemon/agy_bridge.py");
     let p = prompt.unwrap_or_else(|| "Analyze repository state and status".to_string());
     if script.exists() && bridge.exists() {
         let _ = Command::new(script)
@@ -245,8 +245,8 @@ fn simulate_agy_workflow(prompt: Option<String>) -> Result<String, String> {
 
 #[tauri::command]
 fn trigger_tts_speak(text: String) -> Result<String, String> {
-    let script = PathBuf::from("/home/cryptic/projects/jarvis/.venv/bin/python");
-    let tts_daemon = PathBuf::from("/home/cryptic/projects/jarvis/daemon/tts_service.py");
+    let script = PathBuf::from("/home/cryptic/projects/gideon/.venv/bin/python");
+    let tts_daemon = PathBuf::from("/home/cryptic/projects/gideon/daemon/tts_service.py");
     if script.exists() && tts_daemon.exists() {
         let _ = Command::new(script)
             .arg(tts_daemon)

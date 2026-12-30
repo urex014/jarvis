@@ -1,8 +1,8 @@
-# J.A.R.V.I.S. (Just A Rather Very Intelligent System)
+# Gideon
 
 An ambient voice assistant, desktop HUD overlay, and autonomous agent supervisor engineered for Linux.
 
-J.A.R.V.I.S. provides an always-available, floating desktop HUD, offline acoustic wake-word detection, low-latency streaming speech-to-text (STT), bidirectional bridge integration with the `agy` CLI agent framework, and high-fidelity neural text-to-speech (TTS).
+Gideon provides an always-available, floating desktop HUD, offline acoustic wake-word detection, low-latency streaming speech-to-text (STT), bidirectional bridge integration with the `agy` CLI agent framework, and high-fidelity neural text-to-speech (TTS).
 
 ---
 
@@ -10,14 +10,14 @@ J.A.R.V.I.S. provides an always-available, floating desktop HUD, offline acousti
 
 ```mermaid
 flowchart TD
-    Mic[Microphone Input] -->|PipeWire / ALSA| Wake[Wake Word Daemon\nVosk: 'Jarvis']
+    Mic[Microphone Input] -->|PipeWire / ALSA| Wake[Wake Word Daemon\nVosk: 'Gideon']
     Wake -->|Acoustic Chime| Play[Speaker Feedback]
-    Wake -->|IPC: /tmp/jarvis.sock| HUD[Desktop HUD Overlay\nGTK3 + WebKit2 / React]
+    Wake -->|IPC: /tmp/gideon.sock| HUD[Desktop HUD Overlay\nGTK3 + WebKit2 / React]
     Wake -->|Launch Stream| VoiceRoute[scripts/voice_route.sh\nRaw 16kHz FIFO]
 
     VoiceRoute --> STT[STT Transcription Engine\nVosk low-latency STT]
     STT -->|Partial Tokens IPC| HUD
-    STT -->|Silence Auto-Commit / Handoff| Bridge[agy Agent Bridge\n/tmp/jarvis_agent.sock]
+    STT -->|Silence Auto-Commit / Handoff| Bridge[agy Agent Bridge\n/tmp/gideon_agent.sock]
 
     Bridge -->|Broadcast Telemetry & Thoughts| HUD
     Bridge -->|Autonomous Invocations| AGY[agy CLI Agent]
@@ -33,21 +33,21 @@ flowchart TD
 1. **Desktop HUD Overlay (`daemon/overlay_window.py` & `src/App.tsx`)**
    - Transparent, borderless, floating reactive heads-up display.
    - Built with React 19, Vite, and Tailwind CSS; hosted natively via Python GTK 3 and WebKit2GTK (`WebKit2 4.1`).
-   - Listens on `/tmp/jarvis.sock` for IPC events, animating live audio waveforms, transcription token streams, agent analytical thinking, and tool execution status.
+   - Listens on `/tmp/gideon.sock` for IPC events, animating live audio waveforms, transcription token streams, agent analytical thinking, and tool execution status.
 
 2. **Wake Word Daemon (`daemon/wake_word_daemon.py`)**
    - Offline, low-power acoustic engine using Vosk (`vosk-model-small-en-us-0.15`).
-   - Continuously listens for `"Jarvis"` or `"Hey Jarvis"`.
-   - Dispatches wake events to `/tmp/jarvis.sock`, triggers the acoustic acknowledgement chime (`wake_chime.wav`), and engages voice capture routing.
+   - Continuously listens for `"Gideon"` or `"Hey Gideon"`.
+   - Dispatches wake events to `/tmp/gideon.sock`, triggers the acoustic acknowledgement chime (`wake_chime.wav`), and engages voice capture routing.
 
 3. **Voice Routing & STT Pipeline (`scripts/voice_route.sh` & `daemon/transcription_service.py`)**
-   - PipeWire (`pw-record`) or ALSA (`arecord`) audio capture pipeline routing 16kHz S16_LE audio into a dedicated FIFO (`$XDG_RUNTIME_DIR/jarvis_audio_stream.raw`).
+   - PipeWire (`pw-record`) or ALSA (`arecord`) audio capture pipeline routing 16kHz S16_LE audio into a dedicated FIFO (`$XDG_RUNTIME_DIR/gideon_audio_stream.raw`).
    - Real-time speech transcription emitting streaming partials to the HUD.
    - Intelligent silence threshold detection (0.9s post-phrase commit) and voice-abort handling (`stop`, `cancel`, `quiet`).
    - Automatically hands clean prompts over to the agent bridge socket and halts audio recording.
 
 4. **Agent Bridge Daemon (`daemon/agy_bridge.py`)**
-   - Bidirectional Unix Domain Socket (`/tmp/jarvis_agent.sock`) and WebSocket (`ws://127.0.0.1:9002`) bridge.
+   - Bidirectional Unix Domain Socket (`/tmp/gideon_agent.sock`) and WebSocket (`ws://127.0.0.1:9002`) bridge.
    - Spawns `agy` CLI processes in streaming JSON mode (`--output-format stream-json`).
    - Intercepts tool execution steps, thinking phases, and response deltas to relay real-time telemetry to the overlay.
    - Pipes completed responses into the TTS engine.
@@ -141,7 +141,7 @@ This starts:
 2. **agy Agent Bridge** (`daemon/agy_bridge.py`)
 3. **Wake Word Daemon** (`daemon/wake_word_daemon.py`)
 
-All processes run in the background with output redirected to `/tmp/jarvis_*.log`.
+All processes run in the background with output redirected to `/tmp/gideon_*.log`.
 
 #### Terminating All Subsystems
 
@@ -159,17 +159,17 @@ For persistent, automated management across sessions, install the provided syste
 
 ```bash
 mkdir -p ~/.config/systemd/user
-cp daemon/jarvis-wake.service ~/.config/systemd/user/
-cp daemon/jarvis-agy.service ~/.config/systemd/user/
+cp daemon/gideon-wake.service ~/.config/systemd/user/
+cp daemon/gideon-agy.service ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now jarvis-wake.service jarvis-agy.service
+systemctl --user enable --now gideon-wake.service gideon-agy.service
 ```
 
 Check unit status:
 
 ```bash
-systemctl --user status jarvis-wake.service
-systemctl --user status jarvis-agy.service
+systemctl --user status gideon-wake.service
+systemctl --user status gideon-agy.service
 ```
 
 ---
@@ -215,11 +215,11 @@ npm run tauri dev
 
 ### Voice Interaction
 
-1. Say **"Jarvis"** or **"Hey Jarvis"** into your microphone.
+1. Say **"Gideon"** or **"Hey Gideon"** into your microphone.
 2. The system will emit a high-tech acoustic chime (`wake_chime.wav`) and summon the HUD overlay to the screen.
 3. Speak your prompt or query naturally (e.g., *"What is the current system status?"* or *"Analyze the repository"*).
 4. When you stop speaking (0.9s silence threshold), the system automatically commits the transcription, hands the directive off to the agent, and commences processing.
-5. J.A.R.V.I.S. speaks the response aloud, updates the visualizer, and conceals the HUD once finished.
+5. Gideon speaks the response aloud, updates the visualizer, and conceals the HUD once finished.
 
 ### Text-to-Speech Invocation
 
@@ -256,7 +256,7 @@ To immediately abort speech synthesis, stop audio recording, cancel active agent
 ./scripts/emergency_stop.sh
 ```
 
-Alternatively, say **"Jarvis, stop"**, **"Cancel"**, or **"Quiet"** at any time.
+Alternatively, say **"Gideon, stop"**, **"Cancel"**, or **"Quiet"** at any time.
 
 ---
 
@@ -270,9 +270,9 @@ Alternatively, say **"Jarvis, stop"**, **"Cancel"**, or **"Quiet"** at any time.
 
 ### IPC Sockets & Runtime Files
 
-- `/tmp/jarvis.sock`: Primary IPC socket for overlay visibility, wake notifications, and STT streaming.
-- `/tmp/jarvis_agent.sock`: IPC socket for prompt handoff and agent execution control.
-- `/tmp/jarvis_is_speaking`: Ephemeral lockfile used to suppress microphone acoustic feedback while TTS is speaking.
-- `/tmp/jarvis_overlay.log`: Diagnostic log for the GTK desktop overlay.
-- `/tmp/jarvis_wake_daemon.log`: Diagnostic log for wake word detection.
-- `/tmp/jarvis_agy_bridge.log`: Diagnostic log for the agent bridge.
+- `/tmp/gideon.sock`: Primary IPC socket for overlay visibility, wake notifications, and STT streaming.
+- `/tmp/gideon_agent.sock`: IPC socket for prompt handoff and agent execution control.
+- `/tmp/gideon_is_speaking`: Ephemeral lockfile used to suppress microphone acoustic feedback while TTS is speaking.
+- `/tmp/gideon_overlay.log`: Diagnostic log for the GTK desktop overlay.
+- `/tmp/gideon_wake_daemon.log`: Diagnostic log for wake word detection.
+- `/tmp/gideon_agy_bridge.log`: Diagnostic log for the agent bridge.
