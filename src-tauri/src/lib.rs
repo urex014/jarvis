@@ -77,12 +77,31 @@ fn stop_everything() -> Result<(), String> {
     run_script("emergency_stop.sh", &[])
 }
 
-#[tauri::command]
-fn send_prompt(prompt: String) -> Result<(), String> {
-    let message = serde_json::json!({ "action": "prompt", "prompt": prompt });
+fn tell_agent(message: serde_json::Value) -> Result<(), String> {
     UnixStream::connect(AGENT_SOCKET)
         .and_then(|mut socket| writeln!(socket, "{message}"))
         .map_err(|_| "The agent isn't running. Start it with scripts/start_all.sh.".to_string())
+}
+
+#[tauri::command]
+fn send_prompt(prompt: String) -> Result<(), String> {
+    tell_agent(serde_json::json!({ "action": "prompt", "prompt": prompt }))
+}
+
+/// Asks the agent to send any reminders that are due.
+#[tauri::command]
+fn app_started() -> Result<(), String> {
+    tell_agent(serde_json::json!({ "action": "app_started" }))
+}
+
+#[tauri::command]
+fn finish_reminder(id: i64) -> Result<(), String> {
+    tell_agent(serde_json::json!({ "action": "finish_reminder", "id": id }))
+}
+
+#[tauri::command]
+fn snooze_reminder(id: i64) -> Result<(), String> {
+    tell_agent(serde_json::json!({ "action": "snooze_reminder", "id": id }))
 }
 
 pub fn run() {
@@ -98,7 +117,10 @@ pub fn run() {
             start_listening,
             stop_listening,
             stop_everything,
-            send_prompt
+            send_prompt,
+            app_started,
+            finish_reminder,
+            snooze_reminder
         ])
         .run(tauri::generate_context!())
         .expect("error while running Gideon");

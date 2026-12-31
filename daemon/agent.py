@@ -13,10 +13,13 @@ import signal
 import subprocess
 import sys
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from ipc import AGENT_SOCKET, APP_SOCKET, AppConnection
 from models import ModelError, Unreachable, ask_offline, ask_online
+from reminders import Reminders, describe
+from tools import Toolbox
 
 logging.basicConfig(
     level=logging.INFO,
@@ -33,10 +36,17 @@ SPEAKING_FLAG = Path("/tmp/gideon_is_speaking")
 MAX_TURNS = 10
 FORGET_AFTER_SECONDS = 10 * 60
 
+SNOOZE_MINUTES = 10
+# Later than this, a reminder is announced as missed.
+MISSED_AFTER = timedelta(minutes=2)
+
 
 class Agent:
-    def __init__(self, app: AppConnection):
+    def __init__(self, app: AppConnection, reminders: Reminders):
         self.app = app
+        self.reminders = reminders
+        self.shown: list[dict] | None = None
+        self.unannounced: list[dict] = []
         self.history: list[dict] = []
         self.last_used = 0.0
         self.task: asyncio.Task | None = None
@@ -87,29 +97,80 @@ class Agent:
         await self._speak(reply)
 
     async def _ask_models(self, messages: list[dict]) -> tuple[str, bool]:
+        tools = Toolbox(self.reminders, messages[-1]["content"])
         try:
-            return await self._stream(ask_online(messages)), False
-        except Unreachable as e:
+            return await self._stream(ask_online(messages, tools)), False
+        except (Unreachable, ModelError) as e:
+            if tools.changes:
+                # It failed after doing the job. Asking the other model would do it twice.
+                return " ".join(tools.changes), False
+            if isinstance(e, ModelError):
+                raise
             online_problem = str(e)
             logger.warning("Online model unavailable: %s. Trying the offline model.", e)
 
         self._status("Thinking offline")
         try:
-            return await self._stream(ask_offline(messages)), True
+            return await self._stream(ask_offline(messages, tools)), True
         except Unreachable as e:
+            if tools.changes:
+                return " ".join(tools.changes), True
             logger.error("Offline model unavailable: %s", e)
             if "API key" in online_problem:
                 raise ModelError("Add an Anthropic API key to ~/.config/gideon/env to use Gideon.") from e
             raise ModelError(f"Couldn't reach Claude, and {e}. Run scripts/setup_offline.sh.") from e
 
-    async def _stream(self, chunks) -> str:
+    async def _stream(self, replies) -> str:
         text = ""
-        async for chunk in chunks:
-            text += chunk
+        async for text in replies:
             self.app.send_event("agent_delta", {"accumulated": text})
         if not text.strip():
             raise Unreachable("the model sent an empty reply")
         return text.strip()
+
+    async def watch_reminders(self):
+        while True:
+            try:
+                self.unannounced += self.reminders.collect_due()
+                self._show_due()
+                if self.unannounced and not self._busy():
+                    self.task = asyncio.create_task(self._speak(self._announcement()))
+            except Exception:
+                logger.exception("Couldn't check reminders")
+            await asyncio.sleep(1)
+
+    def _show_due(self):
+        """Keeps the notch's list of due reminders up to date."""
+        due = [
+            {"id": r["id"], "text": r["text"], "when": describe(r["at"])} for r in self.reminders.all("due")
+        ]
+        if due != self.shown and self.app.send_event("reminders", {"due": due}):
+            self.shown = due
+
+    def _announcement(self) -> str:
+        due, self.unannounced = self.unannounced, []
+        if len(due) > 1:
+            return f"Sir, you have {len(due)} reminders. The first is: {due[0]['text']}."
+        [reminder] = due
+        if datetime.now() - reminder["at"] > MISSED_AFTER:
+            return f"Sir, you missed a reminder from {describe(reminder['at'])}: {reminder['text']}."
+        return f"Sir, a reminder: {reminder['text']}."
+
+    def _busy(self) -> bool:
+        """Whether speaking now would talk over a conversation."""
+        if self.task and not self.task.done():
+            return True
+        return subprocess.run(["pgrep", "-f", "daemon/transcription_service.py"], capture_output=True).returncode == 0
+
+    def finish_reminder(self, reminder_id: int):
+        self.reminders.remove(reminder_id)
+
+    def snooze_reminder(self, reminder_id: int):
+        self.reminders.move(reminder_id, datetime.now() + timedelta(minutes=SNOOZE_MINUTES))
+
+    def app_started(self):
+        """The notch starts empty, so send it everything again."""
+        self.shown = None
 
     async def _speak(self, text: str):
         self.speech = await asyncio.create_subprocess_exec(
@@ -130,11 +191,18 @@ async def serve(agent: Agent):
     async def handle(reader, writer):
         try:
             request = json.loads(await reader.readline())
-            if request.get("action") == "stop":
+            action = request.get("action")
+            if action == "stop":
                 agent.stop()
+            elif action == "app_started":
+                agent.app_started()
+            elif action == "finish_reminder":
+                agent.finish_reminder(int(request["id"]))
+            elif action == "snooze_reminder":
+                agent.snooze_reminder(int(request["id"]))
             elif prompt := request.get("prompt", "").strip():
                 agent.ask(prompt)
-        except (json.JSONDecodeError, OSError) as e:
+        except (ValueError, KeyError, TypeError, OSError) as e:
             logger.warning("Ignored a bad request: %s", e)
         finally:
             writer.close()
@@ -152,9 +220,12 @@ async def main():
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, done.set)
 
-    server = await serve(Agent(AppConnection(APP_SOCKET)))
+    agent = Agent(AppConnection(APP_SOCKET), Reminders())
+    server = await serve(agent)
+    watcher = asyncio.create_task(agent.watch_reminders())
     logger.info("Ready.")
     await done.wait()
+    watcher.cancel()
     server.close()
     Path(AGENT_SOCKET).unlink(missing_ok=True)
 

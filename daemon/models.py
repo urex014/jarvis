@@ -3,26 +3,42 @@
 import logging
 import os
 from collections.abc import AsyncIterator
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import anthropic
 import httpx2
 import ollama
 
+from tools import DEFINITIONS, Toolbox
+
 ONLINE_MODEL = os.environ.get("GIDEON_ONLINE_MODEL", "claude-haiku-5-5")
 OFFLINE_MODEL = os.environ.get("GIDEON_OFFLINE_MODEL", "qwen3.5:4b")
+
+# Enough to list, correct a mistake and answer, without looping forever.
+MAX_ROUNDS = 6
+
+USE_THE_TOOLS = (
+    "That didn't happen, because you didn't use a tool. Use the reminder tools now for what I asked. "
+    "If you need the day or time, ask me for it."
+)
+NOTHING_DONE = "I didn't manage that, Sir. Nothing was changed. Please ask again with the day and time."
 
 logger = logging.getLogger("GideonModels")
 
 SYSTEM = """You are Gideon, a desktop assistant. Your replies are read aloud and shown in a small notch.
 
 Answer in one or two short sentences of plain text, with no markdown, lists or emoji. Address the user as Sir.
+Only ask a question when you need the answer to help. Don't offer to do more.
 Requests may come from speech recognition, so allow for misheard words. If you can't tell what was meant, ask.
 
 Help with questions, ideas, writing and conversation straight away, from what you know.
 
-Only if the user asks you to set a reminder, check the calendar or finances, open an app or run a command, say \
-you can't do that yet. Never claim to have done something you haven't."""
+You can set, list, move and cancel reminders with your tools. Always use the tools for this: a reminder only exists if \
+a tool said it was set. If the request is clear, do it straight away without asking for confirmation. When you \
+confirm one, say the day and time.
+
+Only if the user asks you to check the calendar or finances, open an app or run a command, say you can't do that \
+yet. Never claim to have done something you haven't."""
 
 
 class Unreachable(Exception):
@@ -33,8 +49,11 @@ class ModelError(Exception):
     """Something the user needs to fix. The message is shown in the notch."""
 
 
-def _system() -> str:
-    return f"{SYSTEM}\n\nIt is {datetime.now().astimezone():%A %d %B %Y, %H:%M %Z}."
+def _clock() -> str:
+    now = datetime.now()
+    # Small models are bad at working out dates, so spell out the week ahead.
+    tomorrow, *later = (f"{now + timedelta(days=n):%A %Y-%m-%d}" for n in range(1, 8))
+    return f"It is {now:%A %Y-%m-%d, %H:%M}. Tomorrow is {tomorrow}. After that: {', '.join(later)}."
 
 
 def _online_client() -> anthropic.AsyncAnthropic:
@@ -42,25 +61,58 @@ def _online_client() -> anthropic.AsyncAnthropic:
     return anthropic.AsyncAnthropic(timeout=anthropic.Timeout(30.0, connect=4.0), max_retries=1)
 
 
-async def ask_online(messages: list[dict]) -> AsyncIterator[str]:
+async def ask_online(messages: list[dict], tools: Toolbox) -> AsyncIterator[str]:
+    """Yields the reply so far each time it grows. It starts again after using a tool."""
     try:
         client = _online_client()
         if not has_online_key(client):
             raise Unreachable("no Anthropic API key is set")
-        async with client, client.messages.stream(
-            model=ONLINE_MODEL,
-            max_tokens=2048,  # thinking counts towards this
-            system=_system(),
-            output_config={"effort": "low"},
-            messages=messages,
-        ) as stream:
-            async for text in stream.text_stream:
-                yield text
-            final = await stream.get_final_message()
-        if final.stop_reason is None:
-            raise Unreachable("the connection dropped mid-reply")
-        if final.stop_reason == "refusal":
-            raise ModelError("Gideon can't help with that request.")
+        messages = list(messages)
+        corrected = False
+        system = f"{SYSTEM}\n\n{_clock()}"  # must stay the same for the whole request
+        async with client:
+            for _ in range(MAX_ROUNDS):
+                async with client.messages.stream(
+                    model=ONLINE_MODEL,
+                    max_tokens=2048,  # thinking counts towards this
+                    system=system,
+                    output_config={"effort": "low"},
+                    tools=DEFINITIONS,
+                    messages=messages,
+                ) as stream:
+                    text = ""
+                    async for chunk in stream.text_stream:
+                        text += chunk
+                        if not tools.is_unbacked(text):
+                            yield text
+                    final = await stream.get_final_message()
+
+                if final.stop_reason is None:
+                    raise Unreachable("the connection dropped mid-reply")
+                if final.stop_reason == "refusal":
+                    raise ModelError("Gideon can't help with that request.")
+                if final.stop_reason != "tool_use":
+                    if not tools.is_unbacked(text):
+                        return
+                    if corrected:
+                        yield NOTHING_DONE
+                        return
+                    corrected = True
+                    messages += [
+                        {"role": "assistant", "content": final.content},
+                        {"role": "user", "content": USE_THE_TOOLS},
+                    ]
+                    continue
+
+                results = []
+                for block in final.content:
+                    if block.type == "tool_use":
+                        result, failed = tools.run(block.name, block.input)
+                        results.append(
+                            {"type": "tool_result", "tool_use_id": block.id, "content": result, "is_error": failed}
+                        )
+                messages += [{"role": "assistant", "content": final.content}, {"role": "user", "content": results}]
+        raise Unreachable("it kept using tools without answering")
     except (anthropic.AuthenticationError, anthropic.PermissionDeniedError) as e:
         raise ModelError("Anthropic didn't accept the API key. Check ~/.config/gideon/env.") from e
     except anthropic.NotFoundError as e:
@@ -81,22 +133,74 @@ def has_online_key(client: anthropic.AsyncAnthropic) -> bool:
     return bool(client.api_key or client.auth_token or getattr(client, "credentials", None))
 
 
-async def ask_offline(messages: list[dict]) -> AsyncIterator[str]:
+async def ask_offline(messages: list[dict], tools: Toolbox) -> AsyncIterator[str]:
+    """Like `ask_online`, but reports what the tools did in our words, not the small model's."""
     try:
-        stream = await ollama.AsyncClient().chat(
-            model=OFFLINE_MODEL,
-            messages=[{"role": "system", "content": _system()}, *messages],
-            stream=True,
-            think=False,
-            keep_alive="10m",
-        )
-        async for part in stream:
-            if part.message.content:
-                yield part.message.content
+        # Ollama can reuse the instructions from the last request instead of rereading them, but only up to one
+        # batch from the end. So what changes goes last, and the batch is small. On a CPU this saves about 10s.
+        *earlier, latest = messages
+        # This never leaves the computer, so give it the reminders instead of making it look them up.
+        reminders, _ = tools.run("list_reminders", {})
+        note = f"{_clock()}\nMy reminders:\n{reminders}"
+        latest = {**latest, "content": f"({note})\n\n{latest['content']}"}
+        messages = [{"role": "system", "content": SYSTEM}, *earlier, latest]
+        corrected = False
+        for _ in range(MAX_ROUNDS):
+            stream = await ollama.AsyncClient().chat(
+                model=OFFLINE_MODEL,
+                messages=messages,
+                tools=[
+                    {
+                        "type": "function",
+                        "function": {
+                            "name": tool["name"],
+                            "description": tool["description"],
+                            "parameters": tool["input_schema"],
+                        },
+                    }
+                    for tool in DEFINITIONS
+                    if tool["name"] != "list_reminders"
+                ],
+                stream=True,
+                think=False,
+                keep_alive="10m",
+                options={"num_batch": 256},
+            )
+            text, calls = "", []
+            async for part in stream:
+                calls += part.message.tool_calls or []
+                if part.message.content:
+                    text += part.message.content
+                    if not tools.is_unbacked(text):
+                        yield text
+            if not calls:
+                if not tools.is_unbacked(text):
+                    yield text  # a question only counts as one once its "?" arrives
+                    return
+                if corrected:
+                    yield NOTHING_DONE
+                    return
+                corrected = True
+                messages += [{"role": "assistant", "content": text}, {"role": "user", "content": USE_THE_TOOLS}]
+                continue
+
+            messages.append({"role": "assistant", "content": text, "tool_calls": calls})
+            any_failed = False
+            for call in calls:
+                result, failed = tools.run(call.function.name, dict(call.function.arguments))
+                any_failed |= failed
+                messages.append({"role": "tool", "tool_name": call.function.name, "content": result})
+            if tools.changes and not any_failed:
+                yield " ".join(tools.changes)
+                return
+        raise Unreachable("it kept using tools without answering")
+    except Unreachable:
+        raise
     except ollama.ResponseError as e:
         if e.status_code == 404:
             raise Unreachable("the offline model isn't downloaded") from e
         raise Unreachable(f"Ollama returned an error: {e.error}") from e
     except Exception as e:
         # Ollama's client raises ConnectionError or its HTTP library's own errors.
+        logger.warning("Ollama failed: %r", e)
         raise Unreachable("Ollama isn't running") from e

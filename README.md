@@ -23,7 +23,8 @@ flowchart LR
 - **Notch app** (`src/`, `src-tauri/`): the Tauri and React interface. On Hyprland, Sway and KDE it is a layer-shell surface; on X11 and GNOME it is an always-on-top window.
 - **Wake word** (`daemon/wake_word_daemon.py`): listens offline for "Gideon" or "Hey Gideon" with Vosk.
 - **Transcription** (`daemon/transcription_service.py`): turns speech into text offline and hands the prompt over after 0.9s of silence.
-- **Agent** (`daemon/agent.py`, `daemon/models.py`): asks Claude Haiku 5.5, or a local Qwen model if Claude can't be reached. For now it can only talk; it has no access to your files or commands.
+- **Agent** (`daemon/agent.py`, `daemon/models.py`): asks Claude Haiku 5.5, or a local Qwen model if Claude can't be reached. Besides talking, it can only use the tools in `daemon/tools.py`; it has no access to your files or commands.
+- **Reminders** (`daemon/reminders.py`): kept in `~/.local/share/gideon/gideon.db`, on this computer only. When online, reminder text is sent to Anthropic if Gideon needs it to answer you.
 - **Speech** (`daemon/tts_service.py`): reads replies aloud with Piper, or ElevenLabs if a key is set.
 
 ---
@@ -140,6 +141,12 @@ For development, `npm run tauri dev` runs the notch with live reload. Start the 
 - **To stop:** press Stop or Escape, or say "Gideon stop".
 
 The notch closes 4 seconds after it finishes, unless your pointer is over it or you're typing.
+
+### Reminders
+
+Ask in your own words: "remind me to call mum at five", "remind me every weekday at eight to take my pills", "what reminders do I have?" or "cancel the dentist one".
+
+When one is due, the notch opens and Gideon says it aloud. It stays in the notch until you press **Done** or **In 10 min**. If the computer was off or asleep, it comes up when Gideon is next running.
 
 ### Text-to-Speech Invocation
 

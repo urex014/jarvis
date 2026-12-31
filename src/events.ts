@@ -8,7 +8,14 @@ export type GideonEvent =
   | { event: "agent_delta"; accumulated: string }
   | { event: "agent_response"; response: string; offline: boolean }
   | { event: "tts_state"; state: "speaking" | "finished" }
+  | { event: "reminders"; due: Reminder[] }
   | { event: "stop" };
+
+export interface Reminder {
+  id: number;
+  text: string;
+  when: string;
+}
 
 /** Things the person does in the notch. */
 export type UserAction =
@@ -16,6 +23,7 @@ export type UserAction =
   | { event: "close" }
   | { event: "listen" }
   | { event: "ask"; prompt: string }
+  | { event: "reminder_handled"; id: number }
   | { event: "failed"; message: string };
 
 export type Phase = "idle" | "listening" | "thinking" | "speaking";
@@ -31,6 +39,8 @@ export interface NotchState {
   error: string;
   /** The local model answered because the online one couldn't be reached. */
   offline: boolean;
+  /** Reminders that are due and haven't been dealt with. */
+  due: Reminder[];
 }
 
 export const initialState: NotchState = {
@@ -41,9 +51,11 @@ export const initialState: NotchState = {
   reply: "",
   error: "",
   offline: false,
+  due: [],
 };
 
-const listening: NotchState = { ...initialState, open: true, phase: "listening" };
+/** Clears the last conversation, but not the reminders. */
+const fresh = (state: NotchState): NotchState => ({ ...initialState, open: true, due: state.due });
 
 export function reduce(state: NotchState, action: GideonEvent | UserAction): NotchState {
   switch (action.event) {
@@ -53,16 +65,16 @@ export function reduce(state: NotchState, action: GideonEvent | UserAction): Not
       return { ...state, open: false };
     case "wake_word":
     case "listen":
-      return listening;
+      return { ...fresh(state), phase: "listening" };
     case "stt_state":
-      if (action.state === "listening") return state.phase === "listening" ? state : listening;
+      if (action.state === "listening") return state.phase === "listening" ? state : { ...fresh(state), phase: "listening" };
       return state.phase === "listening" ? { ...state, phase: "idle" } : state;
     case "stt_partial":
     case "stt_final":
       return state.phase === "listening" ? { ...state, prompt: action.text } : state;
     case "ask":
     case "command_handoff":
-      return { ...initialState, open: true, phase: "thinking", prompt: action.prompt };
+      return { ...fresh(state), phase: "thinking", prompt: action.prompt };
     case "agent_status":
       if (action.is_busy) {
         return { ...state, phase: "thinking", status: action.status, prompt: action.prompt ?? state.prompt };
@@ -74,6 +86,13 @@ export function reduce(state: NotchState, action: GideonEvent | UserAction): Not
       return { ...state, phase: "idle", status: "", reply: action.response, offline: action.offline };
     case "tts_state":
       return { ...state, phase: action.state === "speaking" ? "speaking" : "idle" };
+    case "reminders": {
+      const isNew = action.due.some(({ id }) => !state.due.some((known) => known.id === id));
+      // A new one replaces an old conversation, but never interrupts a current one.
+      return { ...(isNew && state.phase === "idle" ? fresh(state) : state), due: action.due, open: state.open || isNew };
+    }
+    case "reminder_handled":
+      return { ...state, due: state.due.filter(({ id }) => id !== action.id) };
     case "stop":
       return { ...state, phase: "idle", status: "" };
     case "failed":

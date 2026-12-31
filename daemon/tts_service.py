@@ -156,7 +156,7 @@ def speak_text(text: str, socket_path: str = APP_SOCKET, model_path: str = DEFAU
         logger.info("No pronounceable text to speak.")
         return
 
-    logger.info("Synthesizing speech for: '%s'", clean_text)
+    logger.info("Speaking %d characters.", len(clean_text))
 
     app = AppConnection(socket_path)
     speaking_flag = "/tmp/gideon_is_speaking"

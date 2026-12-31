@@ -27,7 +27,7 @@ export default function App() {
   const inputRef = useRef<HTMLInputElement>(null);
   const clicked = useRef(false);
   const panelRef = useRef<HTMLDivElement>(null);
-  const { open, phase, prompt, status, reply, error, offline } = state;
+  const { open, phase, prompt, status, reply, error, offline, due } = state;
 
   const mood = error ? "worried" : phase;
 
@@ -36,6 +36,8 @@ export default function App() {
 
   useEffect(() => {
     const unlisten = listen<GideonEvent>("gideon-event", (e) => dispatch(e.payload));
+    // If the agent isn't running yet, it sends the reminders when it starts.
+    unlisten.then(() => invoke("app_started")).catch(() => {});
     return () => {
       unlisten.then((stop) => stop());
     };
@@ -65,13 +67,13 @@ export default function App() {
 
   // Close once there's nothing left to do, unless someone is reading or typing.
   useEffect(() => {
-    if (!open || phase !== "idle" || hovered || draft) return;
+    if (!open || phase !== "idle" || hovered || draft || due.length) return;
     const timer = setTimeout(
       () => dispatch({ event: "close" }),
       error ? CLOSE_AFTER_ERROR_MS : CLOSE_AFTER_MS,
     );
     return () => clearTimeout(timer);
-  }, [open, phase, hovered, draft, reply, error]);
+  }, [open, phase, hovered, draft, reply, error, due.length]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -100,6 +102,11 @@ export default function App() {
     dispatch({ event: "ask", prompt: text });
     call("send_prompt", { prompt: text });
     setDraft("");
+  };
+
+  const handleReminder = (command: "finish_reminder" | "snooze_reminder", id: number) => {
+    dispatch({ event: "reminder_handled", id });
+    call(command, { id });
   };
 
   const toggleMic = () => {
@@ -133,7 +140,7 @@ export default function App() {
         className="flex w-full cursor-pointer items-center justify-center gap-2 text-xs font-medium outline-none focus-visible:underline"
       >
         {!open && <Mascot mood={mood} headOnly className="h-[27px] self-end" />}
-        <span role="status">{LABELS[phase]}</span>
+        <span role="status">{phase === "idle" && due.length ? reminderCount(due.length) : LABELS[phase]}</span>
       </button>
 
       <div
@@ -145,7 +152,9 @@ export default function App() {
         <div className="flex items-center gap-4">
           <Mascot mood={mood} className="h-24 shrink-0" />
           <div className="flex min-w-0 flex-1 flex-col gap-2">
-            {phase === "idle" && !prompt && !error && <p className="text-[15px]">What can I do for you, Sir?</p>}
+            {phase !== "listening" && !prompt && !error && (
+              <p className="text-[15px]">{due.length ? "You asked me to remind you, Sir." : "What can I do for you, Sir?"}</p>
+            )}
             {phase === "listening" && !prompt && <p className="text-sm text-neutral-400">Go ahead, I'm listening.</p>}
             {prompt && <p className="text-sm text-neutral-400">{prompt}</p>}
             {phase === "thinking" && status !== LABELS.thinking && !reply && <p className="text-sm text-cyan-300">{status}</p>}
@@ -160,6 +169,21 @@ export default function App() {
             )}
           </div>
         </div>
+
+        {due.length > 0 && (
+          <ul aria-label="Reminders" className="flex max-h-44 flex-col gap-2 overflow-y-auto">
+            {due.map(({ id, text, when }) => (
+              <li key={id} className="flex items-center gap-2 rounded-2xl bg-neutral-900 py-2 pl-4 pr-2">
+                <div className="min-w-0 flex-1">
+                  <p className="break-words text-[15px]">{text}</p>
+                  <p className="text-xs text-neutral-400">{when}</p>
+                </div>
+                <Action quiet label="In 10 min" onClick={() => handleReminder("snooze_reminder", id)} />
+                <Action label="Done" onClick={() => handleReminder("finish_reminder", id)} />
+              </li>
+            ))}
+          </ul>
+        )}
 
         <form onSubmit={submit} className="flex items-center gap-2">
           <input
@@ -181,12 +205,16 @@ export default function App() {
   );
 }
 
-function Action({ label, onClick }: { label: string; onClick: () => void }) {
+const reminderCount = (n: number) => (n === 1 ? "1 reminder" : `${n} reminders`);
+
+function Action({ label, onClick, quiet }: { label: string; onClick: () => void; quiet?: boolean }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className="h-9 cursor-pointer whitespace-nowrap rounded-full bg-neutral-100 px-4 text-sm font-medium text-black outline-none hover:bg-white focus-visible:ring-2 focus-visible:ring-cyan-400"
+      className={`h-9 cursor-pointer whitespace-nowrap rounded-full px-4 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
+        quiet ? "bg-neutral-800 hover:bg-neutral-700" : "bg-neutral-100 text-black hover:bg-white"
+      }`}
     >
       {label}
     </button>
