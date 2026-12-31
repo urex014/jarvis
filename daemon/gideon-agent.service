@@ -1,11 +1,12 @@
 [Unit]
-Description=Gideon agy Agent Bridge Daemon
+Description=Gideon agent
 After=network.target
 
 [Service]
+EnvironmentFile=-%h/.config/gideon/env
 Type=simple
 WorkingDirectory=%h/projects/gideon
-ExecStart=%h/projects/gideon/.venv/bin/python %h/projects/gideon/daemon/agy_bridge.py
+ExecStart=%h/projects/gideon/.venv/bin/python %h/projects/gideon/daemon/agent.py
 Restart=always
 RestartSec=3
 Environment=PYTHONUNBUFFERED=1

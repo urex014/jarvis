@@ -1,0 +1,5 @@
+vosk
+sounddevice
+piper-tts
+anthropic>=1
+ollama

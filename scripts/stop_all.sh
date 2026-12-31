@@ -13,7 +13,7 @@ bash "$(dirname "${BASH_SOURCE[0]}")/voice_route.sh" stop >/dev/null 2>&1 || tru
 # Kill daemons
 pkill -x gideon-ui 2>/dev/null || true
 pkill -f "daemon/wake_word_daemon.py" 2>/dev/null || true
-pkill -f "daemon/agy_bridge.py" 2>/dev/null || true
+pkill -f "daemon/agent.py" 2>/dev/null || true
 pkill -f "daemon/transcription_service.py" 2>/dev/null || true
 pkill -f "pw-record" 2>/dev/null || true
 

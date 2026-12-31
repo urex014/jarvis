@@ -10,7 +10,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 /// Daemons send events here, one JSON object per line.
 const APP_SOCKET: &str = "/tmp/gideon.sock";
-/// The agent bridge takes prompts here.
+/// The agent takes prompts here.
 const AGENT_SOCKET: &str = "/tmp/gideon_agent.sock";
 
 /// `GIDEON_HOME`, or the checkout this binary was built from.

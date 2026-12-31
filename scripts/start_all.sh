@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # Gideon Unified Subsystem Supervisor
-# Starts the notch, agent bridge and wake word daemon
+# Starts the notch, agent and wake word daemon
 # ==============================================================================
 
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PYTHON_BIN="${PROJECT_DIR}/.venv/bin/python"
+
+# API key and settings
+CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/gideon/env"
+if [[ -f "$CONFIG" ]]; then set -a; source "$CONFIG"; set +a; fi
 
 echo "=== Initializing Gideon Core Infrastructure ==="
 
@@ -25,14 +29,14 @@ else
     echo "The Gideon notch is already running."
 fi
 
-# 2. Start agy Agent Bridge Daemon
-if ! pgrep -f "daemon/agy_bridge.py" >/dev/null 2>&1; then
-    echo "Starting agy Agent Bridge..."
-    nohup "$PYTHON_BIN" "${PROJECT_DIR}/daemon/agy_bridge.py" > /tmp/gideon_agy_bridge.log 2>&1 &
+# 2. Start the agent
+if ! pgrep -f "daemon/agent.py" >/dev/null 2>&1; then
+    echo "Starting the Gideon agent..."
+    nohup "$PYTHON_BIN" "${PROJECT_DIR}/daemon/agent.py" > /tmp/gideon_agent.log 2>&1 &
     disown
-    echo "agy Agent Bridge started."
+    echo "Gideon agent started."
 else
-    echo "agy Agent Bridge is already active."
+    echo "The Gideon agent is already running."
 fi
 
 # 3. Start Wake Word Daemon

@@ -20,7 +20,7 @@ pkill -9 -f "daemon/tts_service.py" 2>/dev/null || true
 # 3. Clear speaking state flag
 rm -f /tmp/gideon_is_speaking
 
-# 4. Tell the bridge, which stops the agent and updates the notch
+# 4. Stop the agent and update the notch
 python3 -c "
 import socket, json
 for s_path in ['/tmp/gideon.sock', '/tmp/gideon_agent.sock']:

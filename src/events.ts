@@ -6,7 +6,7 @@ export type GideonEvent =
   | { event: "command_handoff"; prompt: string }
   | { event: "agent_status"; status: string; is_busy: boolean; error?: boolean; prompt?: string }
   | { event: "agent_delta"; accumulated: string }
-  | { event: "agent_response"; response: string }
+  | { event: "agent_response"; response: string; offline: boolean }
   | { event: "tts_state"; state: "speaking" | "finished" }
   | { event: "stop" };
 
@@ -29,6 +29,8 @@ export interface NotchState {
   status: string;
   reply: string;
   error: string;
+  /** The local model answered because the online one couldn't be reached. */
+  offline: boolean;
 }
 
 export const initialState: NotchState = {
@@ -38,6 +40,7 @@ export const initialState: NotchState = {
   status: "",
   reply: "",
   error: "",
+  offline: false,
 };
 
 const listening: NotchState = { ...initialState, open: true, phase: "listening" };
@@ -68,7 +71,7 @@ export function reduce(state: NotchState, action: GideonEvent | UserAction): Not
     case "agent_delta":
       return { ...state, reply: action.accumulated };
     case "agent_response":
-      return { ...state, phase: "idle", status: "", reply: action.response };
+      return { ...state, phase: "idle", status: "", reply: action.response, offline: action.offline };
     case "tts_state":
       return { ...state, phase: action.state === "speaking" ? "speaking" : "idle" };
     case "stop":

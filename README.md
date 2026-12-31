@@ -12,17 +12,18 @@ Reminders, calendar and financial tools are planned and not built yet.
 flowchart LR
     Wake[Wake word daemon] -->|starts| Mic[voice_route.sh]
     Mic --> STT[Transcription]
-    STT -->|prompt| Bridge[Agent bridge]
-    Notch[Notch app] -->|typed prompt| Bridge
-    Bridge <--> AGY[agy CLI]
-    Bridge --> TTS[Speech]
-    Wake & STT & Bridge & TTS -->|events| Notch
+    STT -->|prompt| Agent[Agent]
+    Notch[Notch app] -->|typed prompt| Agent
+    Agent <--> Claude[Claude, online]
+    Agent <-.->|if unreachable| Local[Ollama, offline]
+    Agent --> TTS[Speech]
+    Wake & STT & Agent & TTS -->|events| Notch
 ```
 
 - **Notch app** (`src/`, `src-tauri/`): the Tauri and React interface. On Hyprland, Sway and KDE it is a layer-shell surface; on X11 and GNOME it is an always-on-top window.
 - **Wake word** (`daemon/wake_word_daemon.py`): listens offline for "Gideon" or "Hey Gideon" with Vosk.
 - **Transcription** (`daemon/transcription_service.py`): turns speech into text offline and hands the prompt over after 0.9s of silence.
-- **Agent bridge** (`daemon/agy_bridge.py`): the only place prompts are run. Sends them to `agy` and streams progress back.
+- **Agent** (`daemon/agent.py`, `daemon/models.py`): asks Claude Haiku 5.5, or a local Qwen model if Claude can't be reached. For now it can only talk; it has no access to your files or commands.
 - **Speech** (`daemon/tts_service.py`): reads replies aloud with Piper, or ElevenLabs if a key is set.
 
 ---
@@ -60,7 +61,7 @@ Set up the dedicated Python environment:
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install vosk sounddevice piper-tts
+pip install -r requirements.txt
 ```
 
 ### 4. Acoustic & Voice Models
@@ -87,10 +88,29 @@ Place the required offline models in your user cache:
 
 ---
 
+### 5. Connect the models
+
+**Online:** create an API key in the [Claude Console](https://platform.claude.com) and save it where only you can read it:
+
+```bash
+mkdir -p ~/.config/gideon
+(umask 077; echo 'ANTHROPIC_API_KEY=your-key' > ~/.config/gideon/env)
+```
+
+**Offline (optional):** install [Ollama](https://ollama.com/download), then download the local model once:
+
+```bash
+./scripts/setup_offline.sh
+```
+
+Your voice is always transcribed on your computer. When online, the text of your requests is sent to Anthropic.
+
+---
+
 ## Running
 
 ```bash
-./scripts/start_all.sh   # notch, agent bridge and wake word daemon
+./scripts/start_all.sh   # notch, agent and wake word daemon
 ./scripts/stop_all.sh
 ```
 
@@ -106,7 +126,7 @@ To run the two daemons as systemd services instead, with the project in `~/proje
 mkdir -p ~/.config/systemd/user
 cp daemon/gideon-*.service ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now gideon-wake.service gideon-agy.service
+systemctl --user enable --now gideon-wake.service gideon-agent.service
 ```
 
 For development, `npm run tauri dev` runs the notch with live reload. Start the daemons separately.
@@ -162,18 +182,23 @@ Alternatively, say **"Gideon, stop"**, **"Cancel"**, or **"Quiet"** at any time.
 
 ## Configuration & Environment Variables
 
+Put these in `~/.config/gideon/env`, one `NAME=value` per line.
+
 | Variable | Description | Default |
 |---|---|---|
 | `ELEVENLABS_API_KEY` | Optional API key for cloud ElevenLabs TTS | *None (uses local Piper)* |
 | `ELEVENLABS_VOICE_ID` | Preferred ElevenLabs voice ID | `JBFqnCBsd6RMkjVDRZzb` (British) |
+| `ANTHROPIC_API_KEY` | Key for the online model | *None (uses the offline model)* |
+| `GIDEON_ONLINE_MODEL` | Claude model to use | `claude-haiku-5-5` |
+| `GIDEON_OFFLINE_MODEL` | Ollama model to use | `qwen3.5:4b` |
 | `GIDEON_HOME` | Project folder the notch runs scripts from | The folder it was built in |
 | `XDG_RUNTIME_DIR` | Directory used for audio FIFOs and PID tracking | `/tmp` |
 
 ### IPC Sockets & Runtime Files
 
 - `/tmp/gideon.sock`: events from the daemons to the notch, one JSON object per line.
-- `/tmp/gideon_agent.sock`: prompts and stop requests to the agent bridge.
+- `/tmp/gideon_agent.sock`: prompts and stop requests to the agent.
 - `/tmp/gideon_is_speaking`: Ephemeral lockfile used to suppress microphone acoustic feedback while TTS is speaking.
 - `/tmp/gideon_app.log`: Diagnostic log for the notch.
 - `/tmp/gideon_wake_daemon.log`: Diagnostic log for wake word detection.
-- `/tmp/gideon_agy_bridge.log`: Diagnostic log for the agent bridge.
+- `/tmp/gideon_agent.log`: Diagnostic log for the agent.
