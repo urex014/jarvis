@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useReducer, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { GideonEvent, initialState, Phase, reduce } from "./events";
+import Mascot from "./Mascot";
 import "./App.css";
 
 /** Keep in step with `CLOSED` in `src-tauri/src/notch.rs`. */
@@ -18,13 +19,6 @@ const LABELS: Record<Phase, string> = {
   speaking: "Speaking",
 };
 
-const DOTS: Record<Phase, string> = {
-  idle: "bg-neutral-500",
-  listening: "bg-emerald-400 animate-pulse",
-  thinking: "bg-cyan-400 animate-pulse",
-  speaking: "bg-amber-300 animate-pulse",
-};
-
 export default function App() {
   const [state, dispatch] = useReducer(reduce, initialState);
   const [draft, setDraft] = useState("");
@@ -33,7 +27,9 @@ export default function App() {
   const inputRef = useRef<HTMLInputElement>(null);
   const clicked = useRef(false);
   const panelRef = useRef<HTMLDivElement>(null);
-  const { open, phase, prompt, status, reply, error } = state;
+  const { open, phase, prompt, status, reply, error, offline } = state;
+
+  const mood = error ? "worried" : phase;
 
   const call = (command: string, args?: Record<string, unknown>) =>
     invoke(command, args).catch((e) => dispatch({ event: "failed", message: String(e) }));
@@ -136,7 +132,7 @@ export default function App() {
         style={{ height: CLOSED.height }}
         className="flex w-full cursor-pointer items-center justify-center gap-2 text-xs font-medium outline-none focus-visible:underline"
       >
-        <span className={`h-2 w-2 rounded-full ${DOTS[phase]}`} />
+        {!open && <Mascot mood={mood} headOnly className="h-[27px] self-end" />}
         <span role="status">{LABELS[phase]}</span>
       </button>
 
@@ -146,17 +142,24 @@ export default function App() {
         style={{ width: OPEN_WIDTH }}
         className={`flex flex-col gap-3 px-5 pb-5 pt-2 transition-opacity ${open ? "opacity-100" : "opacity-0"}`}
       >
-        {phase === "listening" && !prompt && <p className="text-sm text-neutral-400">Go ahead, I'm listening.</p>}
-        {prompt && <p className="text-sm text-neutral-400">{prompt}</p>}
-        {phase === "thinking" && status && !reply && <p className="text-sm text-cyan-300">{status}</p>}
-        {reply && (
-          <p className="max-h-48 select-text overflow-y-auto whitespace-pre-wrap text-[15px] leading-relaxed">{reply}</p>
-        )}
-        {error && (
-          <p role="alert" className="text-sm text-red-300">
-            {error}
-          </p>
-        )}
+        <div className="flex items-center gap-4">
+          <Mascot mood={mood} className="h-24 shrink-0" />
+          <div className="flex min-w-0 flex-1 flex-col gap-2">
+            {phase === "idle" && !prompt && !error && <p className="text-[15px]">What can I do for you, Sir?</p>}
+            {phase === "listening" && !prompt && <p className="text-sm text-neutral-400">Go ahead, I'm listening.</p>}
+            {prompt && <p className="text-sm text-neutral-400">{prompt}</p>}
+            {phase === "thinking" && status !== LABELS.thinking && !reply && <p className="text-sm text-cyan-300">{status}</p>}
+            {reply && (
+              <p className="max-h-48 select-text overflow-y-auto whitespace-pre-wrap text-[15px] leading-relaxed">{reply}</p>
+            )}
+            {offline && reply && <p className="text-xs text-neutral-400">Answered offline, so it may be less accurate.</p>}
+            {error && (
+              <p role="alert" className="text-sm text-red-300">
+                {error}
+              </p>
+            )}
+          </div>
+        </div>
 
         <form onSubmit={submit} className="flex items-center gap-2">
           <input

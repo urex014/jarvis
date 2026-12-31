@@ -10,3 +10,56 @@ body {
   user-select: none;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
 }
+
+.mascot-arm {
+  transition: d 200ms ease-out;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .mascot * {
+    transform-box: fill-box;
+  }
+  .mascot-eyes {
+    transform-origin: center;
+    animation: blink 4s infinite;
+  }
+  .mascot-listening,
+  .mascot-thinking {
+    transform-box: fill-box;
+    transform-origin: bottom;
+    animation: sway 1.8s ease-in-out infinite alternate;
+  }
+  .mascot-speaking .mascot-mouth {
+    transform-origin: top;
+    animation: talk 260ms ease-in-out infinite alternate;
+  }
+}
+
+@keyframes blink {
+  0%,
+  95%,
+  100% {
+    transform: scaleY(1);
+  }
+  97.5% {
+    transform: scaleY(0.08);
+  }
+}
+
+@keyframes sway {
+  from {
+    transform: rotate(-2.5deg);
+  }
+  to {
+    transform: rotate(2.5deg);
+  }
+}
+
+@keyframes talk {
+  from {
+    transform: scaleY(1);
+  }
+  to {
+    transform: scaleY(0.4);
+  }
+}
