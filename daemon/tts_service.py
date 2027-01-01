@@ -36,6 +36,12 @@ def clean_text_for_speech(raw_text: str, max_sentences: int = 2, max_words: int 
     text = re.sub(r"`([^`]+)`", r"\1", text)
     # Remove markdown links, keep label
     text = re.sub(r"\[([^\]]+)\]\([^\)]+\)", r"\1", text)
+    # Say "500 naira" for "₦500", because voices don't know every sign
+    for sign, name in (("₦", "naira"), ("£", "pounds"), ("€", "euros"), (r"\$", "dollars"), ("₹", "rupees"), ("₵", "cedis")):
+        text = re.sub(
+            rf"{sign} ?(\d[\d,]*(?:\.\d+)?)( ?(?:k|m|thousand|million|billion)\b)?",
+            lambda m, name=name: f"{m[1]}{(m[2] or '').replace('k', ' thousand')} {name}", text
+        )
     # Remove special characters / markdown headers
     text = re.sub(r"[#*_~>|]", " ", text)
     # Collapse multiple whitespaces
@@ -149,7 +155,7 @@ def stream_piper_speech(text: str, model_path: str) -> bool:
         logger.warning("Direct streaming playback error: %s", e)
         return False
 
-def speak_text(text: str, socket_path: str = APP_SOCKET, model_path: str = DEFAULT_PIPER_MODEL):
+def speak_text(text: str, socket_path: str = APP_SOCKET, model_path: str = DEFAULT_PIPER_MODEL, local: bool = False):
     """Coordinates the full TTS synthesis, status dispatch, and playback cycle."""
     clean_text = clean_text_for_speech(text)
     if not clean_text:
@@ -173,7 +179,7 @@ def speak_text(text: str, socket_path: str = APP_SOCKET, model_path: str = DEFAU
             "text": clean_text
         })
 
-        api_key = os.environ.get("ELEVENLABS_API_KEY")
+        api_key = None if local else os.environ.get("ELEVENLABS_API_KEY")
         if api_key and synthesize_with_elevenlabs(clean_text, OUTPUT_WAV, api_key):
             play_audio(OUTPUT_WAV)
         else:
@@ -202,9 +208,10 @@ def main():
     parser.add_argument("--socket-path", default=APP_SOCKET, help="Tauri Unix domain socket path")
     parser.add_argument("--model-path", default=DEFAULT_PIPER_MODEL, help="Path to Piper ONNX model")
 
+    parser.add_argument("--local", action="store_true", help="Never send the text to an online voice")
     args = parser.parse_args()
 
-    speak_text(args.text, args.socket_path, args.model_path)
+    speak_text(args.text, args.socket_path, args.model_path, args.local)
 
 if __name__ == "__main__":
     main()

@@ -2,7 +2,7 @@
 
 A desktop assistant for Linux that lives in a notch at the top of your screen. Say its name or click it, ask by voice or by typing, and it answers in the notch and out loud.
 
-It can set reminders, read your Google Calendar and use a web browser. Adding calendar events and financial tools are planned and not built yet.
+It can set reminders, read your Google Calendar, answer questions about your bank statements and use a web browser. Adding calendar events is planned and not built yet.
 
 ---
 
@@ -27,6 +27,7 @@ flowchart LR
 - **Browser** (`daemon/browser.py`): opens pages, searches, reads, clicks and types in its own browser window, and asks you before it sends or presses anything.
 - **Reminders** (`daemon/reminders.py`): kept in `~/.local/share/gideon/gideon.db`, on this computer only. When online, reminder text is sent to Anthropic if Gideon needs it to answer you.
 - **Calendar** (`daemon/google_calendar.py`): reads your Google Calendar when you ask, and can't change it. Nothing from it is saved on your computer. When online, the titles, times and places of the events it looks up are sent to Anthropic so it can answer.
+- **Money** (`daemon/statements.py`, `daemon/money.py`): reads PDF bank statements you put in a folder and adds them up on this computer, in `~/.local/share/gideon/money.db`. It never connects to your bank. When online, the totals and payments needed for an answer are sent to Anthropic, without account, card or phone numbers.
 - **Speech** (`daemon/tts_service.py`): reads replies aloud with Piper, or ElevenLabs if a key is set.
 
 ---
@@ -193,6 +194,25 @@ Ask "what's on tomorrow?", "when is my dentist appointment?" or "am I free on Fr
 
 Reading the calendar needs the internet. The offline model only sees the next two weeks.
 
+### Money
+
+Download statements from your bank as PDFs and put them in `~/Gideon/Statements`. Gideon reads new ones the next time you ask about money. Then try:
+
+- "How much did I spend on food in December?"
+- "What was my biggest expense last month?"
+- "What subscriptions am I paying for?"
+- "Am I spending more than last month?"
+- "Chowdeck is groceries", to correct a category. He remembers.
+- "Transfers to my savings are between my accounts", so they don't count as spending.
+
+Good to know:
+
+- **Wrong figures are refused.** Gideon follows the running balance down the statement. If a line doesn't add up, he doesn't use that file and tells you why. Statements without a running balance can't be checked this way, and he says so.
+- **He only knows what's in the files.** Overlapping statements are fine: nothing counts twice.
+- **Password-protected PDFs:** add `STATEMENT_PASSWORD=...` to `~/.config/gideon/env` and restart Gideon. Scanned statements can't be read.
+- **Out loud:** replies about money always use the voice on this computer, even if you've set an ElevenLabs key.
+- **Starting over:** delete `~/.local/share/gideon/money.db`. Gideon reads the folder again, but forgets your category corrections.
+
 ### Browser
 
 Ask "open YouTube", "search for flights to Accra" or "find the bakery's opening hours on their website". Gideon uses Chrome, Chromium, Brave, Edge or Vivaldi, in a window of its own.
@@ -254,6 +274,8 @@ Put these in `~/.config/gideon/env`, one `NAME=value` per line.
 | `ANTHROPIC_API_KEY` | Key for the online model | *None (uses the offline model)* |
 | `GIDEON_ONLINE_MODEL` | Claude model to use | `claude-haiku-5-5` |
 | `GIDEON_OFFLINE_MODEL` | Ollama model to use | `qwen3.5:4b` |
+| `STATEMENT_PASSWORD` | Password for your PDF bank statements | *None* |
+| `GIDEON_STATEMENTS` | Folder to read statements from | `~/Gideon/Statements` |
 | `GIDEON_BROWSER` | Browser to use, as a command or path | The first one found |
 | `GIDEON_SEARCH_URL` | Search engine address, ending where the search words go | `https://duckduckgo.com/?q=` |
 | `GIDEON_HOME` | Project folder the notch runs scripts from | The folder it was built in |

@@ -18,9 +18,10 @@ from pathlib import Path
 
 from browser import Browser
 from ipc import AGENT_SOCKET, APP_SOCKET, AppConnection
+from money import Money
 from models import ModelError, Unreachable, ask_offline, ask_online
 from reminders import Reminders, describe
-from tools import Toolbox
+from tools import FIGURE, Toolbox
 
 logging.basicConfig(
     level=logging.INFO,
@@ -46,6 +47,7 @@ PERMISSION_TIMEOUT = 120  # seconds
 class Agent:
     def __init__(self, app: AppConnection, reminders: Reminders, browser: Browser | None = None):
         self.browser = browser
+        self.money = Money()
         self.question: dict | None = None
         self.next_question = 1
         self.answer: asyncio.Future | None = None
@@ -90,7 +92,7 @@ class Agent:
         messages = [*self.history, {"role": "user", "content": prompt}]
 
         try:
-            reply, offline, done = await self._ask_models(messages)
+            reply, offline, done, private = await self._ask_models(messages)
         except ModelError as e:
             logger.error("%s", e)
             self._fail(str(e))
@@ -103,19 +105,19 @@ class Agent:
         self.history = [*messages, {"role": "assistant", "content": reply}][-2 * MAX_TURNS:]
         self.last_used = time.monotonic()
         self.app.send_event("agent_response", {"response": reply, "offline": offline, "done": done})
-        await self._speak(reply)
+        await self._speak(reply, private=private or bool(FIGURE.search(reply)))
 
-    async def _ask_models(self, messages: list[dict]) -> tuple[str, bool, bool]:
-        """The reply, whether the offline model wrote it, and whether anything was done."""
+    async def _ask_models(self, messages: list[dict]) -> tuple[str, bool, bool, bool]:
+        """The reply, whether the offline model wrote it, whether anything was done, and whether it's about their bank."""
         request = messages[-1]["content"]
         visit = self.browser.visit(request, self._ask_permission) if self.browser else None
-        tools = Toolbox(self.reminders, request, visit, self._status)
+        tools = Toolbox(self.reminders, request, visit, self._status, self.money)
         try:
-            return await self._stream(ask_online(messages, tools)), False, bool(tools.changes)
+            return await self._stream(ask_online(messages, tools)), False, bool(tools.changes), tools.read_money
         except (Unreachable, ModelError) as e:
             if tools.changes:
                 # It failed after doing the job. Asking the other model would do it twice.
-                return tools.summary(), False, True
+                return tools.summary(), False, True, tools.read_money
             if isinstance(e, ModelError):
                 raise
             online_problem = str(e)
@@ -123,10 +125,10 @@ class Agent:
 
         self._status("Thinking offline")
         try:
-            return await self._stream(ask_offline(messages, tools)), True, bool(tools.changes)
+            return await self._stream(ask_offline(messages, tools)), True, bool(tools.changes), tools.read_money
         except Unreachable as e:
             if tools.changes:
-                return tools.summary(), True, True
+                return tools.summary(), True, True, tools.read_money
             logger.error("Offline model unavailable: %s", e)
             if "API key" in online_problem:
                 raise ModelError("I need a brain first. Add an Anthropic API key to ~/.config/gideon/env.") from e
@@ -209,9 +211,10 @@ class Agent:
         if self.question:
             self.app.send_event("permission", self.question)
 
-    async def _speak(self, text: str):
+    async def _speak(self, text: str, private: bool = False):
+        """`private` keeps the words on this computer, so bank details never go to an online voice."""
         self.speech = await asyncio.create_subprocess_exec(
-            sys.executable, str(Path(__file__).with_name("tts_service.py")), text
+            sys.executable, str(Path(__file__).with_name("tts_service.py")), *(["--local"] if private else []), "--", text
         )
         await self.speech.wait()
 
@@ -261,6 +264,7 @@ async def main():
 
     browser = Browser()
     agent = Agent(AppConnection(APP_SOCKET), Reminders(), browser)
+    agent.money.make_folder()
     server = await serve(agent)
     watcher = asyncio.create_task(agent.watch_reminders())
     logger.info("Ready.")

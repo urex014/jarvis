@@ -143,7 +143,7 @@ class AgentTest(unittest.IsolatedAsyncioTestCase):
         self.agent = Agent(self.app, self.reminders)
         self.spoken = []
 
-        async def speak(text):
+        async def speak(text, private=False):
             self.spoken.append(text)
 
         self.agent._speak = speak

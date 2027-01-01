@@ -6,3 +6,4 @@ ollama
 google-auth-oauthlib
 requests
 playwright
+pdfplumber

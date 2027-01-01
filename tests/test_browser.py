@@ -234,7 +234,7 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
         app = type("App", (), {"send_event": lambda _, event, data=None: self.events.append((event, data)) or True})()
         self.agent = Agent(app, Reminders(":memory:"))
 
-        async def speak(text):
+        async def speak(text, private=False):
             pass
 
         self.agent._speak = speak
