@@ -5,3 +5,4 @@ anthropic>=1
 ollama
 google-auth-oauthlib
 requests
+playwright

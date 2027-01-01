@@ -27,7 +27,7 @@ export default function App() {
   const inputRef = useRef<HTMLInputElement>(null);
   const clicked = useRef(false);
   const panelRef = useRef<HTMLDivElement>(null);
-  const { open, phase, prompt, status, reply, error, offline, due } = state;
+  const { open, phase, prompt, status, reply, error, offline, due, permission } = state;
 
   const mood = error ? "worried" : phase;
 
@@ -67,13 +67,13 @@ export default function App() {
 
   // Close once there's nothing left to do, unless someone is reading or typing.
   useEffect(() => {
-    if (!open || phase !== "idle" || hovered || draft || due.length) return;
+    if (!open || phase !== "idle" || hovered || draft || due.length || permission) return;
     const timer = setTimeout(
       () => dispatch({ event: "close" }),
       error ? CLOSE_AFTER_ERROR_MS : CLOSE_AFTER_MS,
     );
     return () => clearTimeout(timer);
-  }, [open, phase, hovered, draft, reply, error, due.length]);
+  }, [open, phase, hovered, draft, reply, error, due.length, permission]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -109,6 +109,11 @@ export default function App() {
     call(command, { id });
   };
 
+  const answer = (id: number, allowed: boolean) => {
+    dispatch({ event: "permission", id, question: "" });
+    call("answer_permission", { id, allowed });
+  };
+
   const toggleMic = () => {
     if (phase === "listening") {
       dispatch({ event: "stt_state", state: "idle" });
@@ -140,7 +145,7 @@ export default function App() {
         className="flex w-full cursor-pointer items-center justify-center gap-2 text-xs font-medium outline-none focus-visible:underline"
       >
         {!open && <Mascot mood={mood} headOnly className="h-[27px] self-end" />}
-        <span role="status">{phase === "idle" && due.length ? reminderCount(due.length) : LABELS[phase]}</span>
+        <span role="status">{phase === "idle" && due.length ? reminderCount(due.length) : permission ? "May I?" : LABELS[phase]}</span>
       </button>
 
       <div
@@ -157,7 +162,7 @@ export default function App() {
             )}
             {phase === "listening" && !prompt && <p className="text-sm text-neutral-400">Go ahead, I'm listening.</p>}
             {prompt && <p className="text-sm text-neutral-400">{prompt}</p>}
-            {phase === "thinking" && status !== LABELS.thinking && !reply && <p className="text-sm text-cyan-300">{status}</p>}
+            {phase === "thinking" && status !== LABELS.thinking && !reply && !permission && <p className="text-sm text-cyan-300">{status}</p>}
             {reply && (
               <p className="max-h-48 select-text overflow-y-auto whitespace-pre-wrap text-[15px] leading-relaxed">{reply}</p>
             )}
@@ -169,6 +174,14 @@ export default function App() {
             )}
           </div>
         </div>
+
+        {permission && (
+          <div role="alertdialog" aria-label="Permission" className="flex items-center gap-2 rounded-2xl bg-neutral-900 py-2 pl-4 pr-2">
+            <p className="max-h-32 min-w-0 flex-1 overflow-y-auto break-words text-[15px]">{permission.question}</p>
+            <Action quiet label="Don't allow" onClick={() => answer(permission.id, false)} />
+            <Action label="Allow" onClick={() => answer(permission.id, true)} />
+          </div>
+        )}
 
         {due.length > 0 && (
           <ul aria-label="Reminders" className="flex max-h-44 flex-col gap-2 overflow-y-auto">

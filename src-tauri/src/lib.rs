@@ -104,6 +104,12 @@ fn snooze_reminder(id: i64) -> Result<(), String> {
     tell_agent(serde_json::json!({ "action": "snooze_reminder", "id": id }))
 }
 
+/// Whether the agent may do what it asked about.
+#[tauri::command]
+fn answer_permission(id: i64, allowed: bool) -> Result<(), String> {
+    tell_agent(serde_json::json!({ "action": "answer_permission", "id": id, "allowed": allowed }))
+}
+
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
@@ -120,7 +126,8 @@ pub fn run() {
             send_prompt,
             app_started,
             finish_reminder,
-            snooze_reminder
+            snooze_reminder,
+            answer_permission
         ])
         .run(tauri::generate_context!())
         .expect("error while running Gideon");

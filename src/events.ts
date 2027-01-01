@@ -9,7 +9,14 @@ export type GideonEvent =
   | { event: "agent_response"; response: string; offline: boolean }
   | { event: "tts_state"; state: "speaking" | "finished" }
   | { event: "reminders"; due: Reminder[] }
+  /** Something the agent may only do if the person agrees. An empty question means it's settled. */
+  | ({ event: "permission" } & Permission)
   | { event: "stop" };
+
+export interface Permission {
+  id: number;
+  question: string;
+}
 
 export interface Reminder {
   id: number;
@@ -41,6 +48,8 @@ export interface NotchState {
   offline: boolean;
   /** Reminders that are due and haven't been dealt with. */
   due: Reminder[];
+  /** What the agent is waiting for an answer to. */
+  permission: Permission | null;
 }
 
 export const initialState: NotchState = {
@@ -52,10 +61,11 @@ export const initialState: NotchState = {
   error: "",
   offline: false,
   due: [],
+  permission: null,
 };
 
-/** Clears the last conversation, but not the reminders. */
-const fresh = (state: NotchState): NotchState => ({ ...initialState, open: true, due: state.due });
+/** Clears the last conversation, but not what's waiting for the person. */
+const fresh = (state: NotchState): NotchState => ({ ...initialState, open: true, due: state.due, permission: state.permission });
 
 export function reduce(state: NotchState, action: GideonEvent | UserAction): NotchState {
   switch (action.event) {
@@ -77,14 +87,18 @@ export function reduce(state: NotchState, action: GideonEvent | UserAction): Not
       return { ...fresh(state), phase: "thinking", prompt: action.prompt };
     case "agent_status":
       if (action.is_busy) {
-        return { ...state, phase: "thinking", status: action.status, prompt: action.prompt ?? state.prompt };
+        return { ...state, phase: "thinking", status: action.status, reply: "", prompt: action.prompt ?? state.prompt };
       }
       return { ...state, phase: "idle", status: "", error: action.error ? action.status : "" };
     case "agent_delta":
       return { ...state, reply: action.accumulated };
     case "agent_response":
       return { ...state, phase: "idle", status: "", reply: action.response, offline: action.offline };
+    case "permission":
+      if (!action.question) return { ...state, permission: null };
+      return { ...state, open: true, phase: "thinking", permission: { id: action.id, question: action.question } };
     case "tts_state":
+      if (state.permission) return state; // it's only reading the question aloud
       return { ...state, phase: action.state === "speaking" ? "speaking" : "idle" };
     case "reminders": {
       const isNew = action.due.some(({ id }) => !state.due.some((known) => known.id === id));
@@ -94,7 +108,7 @@ export function reduce(state: NotchState, action: GideonEvent | UserAction): Not
     case "reminder_handled":
       return { ...state, due: state.due.filter(({ id }) => id !== action.id) };
     case "stop":
-      return { ...state, phase: "idle", status: "" };
+      return { ...state, phase: "idle", status: "", permission: null };
     case "failed":
       return { ...state, open: true, phase: "idle", status: "", error: action.message };
     default:

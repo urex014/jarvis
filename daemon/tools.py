@@ -2,9 +2,12 @@
 
 import asyncio
 import re
+from collections.abc import Callable
 from datetime import date, datetime, timedelta
+from urllib.parse import urlsplit
 
 import google_calendar
+from browser import BrowserError, Visit
 from reminders import REPEATS, Reminders, describe, next_time
 
 MAX_TEXT = 300
@@ -14,6 +17,50 @@ NOTE_DAYS = 14
 NOTE_TIMEOUT = 12  # seconds
 
 DEFINITIONS = [
+    {
+        "name": "open_page",
+        "description": "Opens a website in a new tab of the user's browser.",
+        "input_schema": {
+            "type": "object",
+            "properties": {"url": {"type": "string", "description": "Such as https://www.youtube.com"}},
+            "required": ["url"],
+        },
+    },
+    {
+        "name": "search_web",
+        "description": "Searches the web in a new tab. Use it when asked to search or look something up.",
+        "input_schema": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]},
+    },
+    {
+        "name": "read_page",
+        "description": (
+            "Reads the tab the user is looking at, with a ref for each thing you can click or type in. Long pages come "
+            "in parts."
+        ),
+        "input_schema": {"type": "object", "properties": {"part": {"type": "integer", "description": "1 if left out"}}},
+    },
+    {
+        "name": "click",
+        "description": "Clicks something on the page and returns the page afterwards.",
+        "input_schema": {
+            "type": "object",
+            "properties": {"ref": {"type": "string", "description": "From the latest read, such as e12"}},
+            "required": ["ref"],
+        },
+    },
+    {
+        "name": "type_text",
+        "description": "Replaces what's in a field, or picks an option from a list by its name.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "ref": {"type": "string", "description": "From the latest read, such as e12"},
+                "text": {"type": "string"},
+                "submit": {"type": "boolean", "description": "Press Enter afterwards, such as to search"},
+            },
+            "required": ["ref", "text"],
+        },
+    },
     {
         "name": "list_events",
         "description": (
@@ -104,6 +151,10 @@ CLAIMS_A_CALENDAR_CHANGE = re.compile(
     r"\bI(?:[’'](?:ve|ll)| have| will)\s+(?:\w+\s+)?(?:add|book|schedul|creat|put|mov|cancel|delet|chang|reschedul)",
     re.IGNORECASE,
 )
+CLAIMS_BROWSING = re.compile(r"\bI(?:[’']ve| have)? (?:just )?(opened|searched|clicked|pressed|typed|filled)\b", re.IGNORECASE)
+CLAIMS_SENDING = re.compile(
+    r"\bI(?:[’']ve| have)? (?:just )?(sent|submitted|ordered|booked|bought|paid|posted|signed|subscribed)\b", re.IGNORECASE
+)
 ADMITS_IT_CANNOT = re.compile(r"\b(can't|can’t|cannot|couldn't|couldn’t|unable)\b", re.IGNORECASE)
 
 
@@ -135,7 +186,13 @@ def _event_line(event: dict) -> str:
 class Toolbox:
     """The tools for one request. `changes` says what was actually done, in words for the user."""
 
-    def __init__(self, reminders: Reminders, request: str):
+    def __init__(
+        self, reminders: Reminders, request: str, visit: Visit | None = None, on_step: Callable[[str], None] = lambda _: None
+    ):
+        self.visit = visit
+        self.on_step = on_step
+        self.reminders_changed = False
+        self.allowed = False  # whether the user let something be sent or pressed
         self.reminders = reminders
         self.request = request
         self.changes: list[str] = []
@@ -163,6 +220,13 @@ class Toolbox:
 
     async def run_async(self, name: str, arguments: dict) -> tuple[str, bool]:
         """Like `run`, but doesn't hold up stopping or reminders while waiting for Google."""
+        if browse := self._browser_tools().get(name):
+            try:
+                return await browse(**arguments), False
+            except (BrowserError, ToolError) as e:
+                return str(e), True
+            except (TypeError, ValueError, AttributeError):
+                return f"Wrong arguments for {name}.", True
         if name == "list_events":
             return await asyncio.to_thread(self.run, name, arguments)
         return self.run(name, arguments)
@@ -179,18 +243,20 @@ class Toolbox:
             return "Google Calendar can't be reached right now. Tell the user this if they ask about it."
 
     def is_unbacked(self, reply: str) -> bool:
-        """Whether a reply claims something about reminders or the calendar that the tools don't back up.
+        """Whether a reply claims something about reminders, the calendar or the browser that the tools don't back up.
 
         Small models sometimes say "I'll remind you" and do nothing, or look a reminder up and say they moved it.
         """
         # Asking "What time should I remind you?" is fine. "I've cancelled it. Anything else?" isn't.
         sentences = re.split(r"(?<=[.!?])\s+", reply.strip())
         claims = " ".join(s for s in sentences if not s.endswith("?"))
-        if self.changes or ADMITS_IT_CANNOT.search(claims):
+        if self.reminders_changed or ADMITS_IT_CANNOT.search(claims):
             return False
+        if (CLAIMS_BROWSING.search(claims) and not self.changes) or (CLAIMS_SENDING.search(claims) and not self.allowed):
+            return True
         about_reminders = ABOUT_REMINDERS.search(claims)
         if ABOUT_CALENDAR.search(self.request) or "calendar" in claims.lower():
-            if CLAIMS_A_CALENDAR_CHANGE.search(claims):
+            if CLAIMS_A_CALENDAR_CHANGE.search(claims) and not self.allowed:
                 return True
             if not self.read_calendar and not about_reminders and SAYS_WHAT_IS_ON.search(claims):
                 return True
@@ -199,8 +265,53 @@ class Toolbox:
         return not self.used or bool(ASKS_FOR_A_CHANGE.search(self.request) or CLAIMS_A_CHANGE.search(claims))
 
     def _changed(self, message: str) -> str:
+        self.reminders_changed = True
         self.changes.append(message)
         return message
+
+    def _browser_tools(self) -> dict:
+        if not self.visit:
+            return {}
+        return {
+            "open_page": self._open_page,
+            "search_web": self._search_web,
+            "read_page": self._read_page,
+            "click": self._click,
+            "type_text": self._type_text,
+        }
+
+    async def _open_page(self, url) -> str:
+        self.on_step("Opening a page")
+        address = await self.visit.open(str(url))
+        self.changes.append(f"Opened {urlsplit(address).hostname.removeprefix('www.')}.")
+        return f"Opened {address}. Use read_page if you need to see it."
+
+    async def _search_web(self, query) -> str:
+        query = str(query).strip()[:MAX_TEXT]
+        if not query:
+            raise ToolError("Give something to search for.")
+        self.on_step(f"Searching for {query}")
+        await self.visit.search(query)
+        self.changes.append(f"Searched for {query}.")
+        return "The results are open. Use read_page if you need to see them."
+
+    async def _read_page(self, part=1) -> str:
+        self.on_step("Reading the page")
+        return await self.visit.read(int(part))
+
+    async def _click(self, ref) -> str:
+        self.on_step("Using the page")
+        if pressed := await self.visit.click(str(ref)):
+            self.allowed = True
+            self.changes.append(f"Pressed {pressed}.")
+        return f"Clicked. This is the page now.\n{await self.visit.read()}"
+
+    async def _type_text(self, ref, text, submit=False) -> str:
+        self.on_step("Typing on the page")
+        if sent := await self.visit.type(str(ref), str(text), submit is True):
+            self.allowed = True
+            self.changes.append(f"Sent {sent}.")
+        return f"Typed. This is the page now.\n{await self.visit.read()}" if submit is True else "Typed, but not sent."
 
     def _list_events(self, first_day, days=1) -> str:
         try:

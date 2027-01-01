@@ -2,7 +2,7 @@
 
 A desktop assistant for Linux that lives in a notch at the top of your screen. Say its name or click it, ask by voice or by typing, and it answers in the notch and out loud.
 
-It can set reminders and read your Google Calendar. Adding calendar events and financial tools are planned and not built yet.
+It can set reminders, read your Google Calendar and use a web browser. Adding calendar events and financial tools are planned and not built yet.
 
 ---
 
@@ -24,6 +24,7 @@ flowchart LR
 - **Wake word** (`daemon/wake_word_daemon.py`): listens offline for "Gideon" or "Hey Gideon" with Vosk.
 - **Transcription** (`daemon/transcription_service.py`): turns speech into text offline and hands the prompt over after 0.9s of silence.
 - **Agent** (`daemon/agent.py`, `daemon/models.py`): asks Claude Haiku 5.5, or a local Qwen model if Claude can't be reached. Besides talking, it can only use the tools in `daemon/tools.py`; it has no access to your files or commands.
+- **Browser** (`daemon/browser.py`): opens pages, searches, reads, clicks and types in its own browser window, and asks you before it sends or presses anything.
 - **Reminders** (`daemon/reminders.py`): kept in `~/.local/share/gideon/gideon.db`, on this computer only. When online, reminder text is sent to Anthropic if Gideon needs it to answer you.
 - **Calendar** (`daemon/google_calendar.py`): reads your Google Calendar when you ask, and can't change it. Nothing from it is saved on your computer. When online, the titles, times and places of the events it looks up are sent to Anthropic so it can answer.
 - **Speech** (`daemon/tts_service.py`): reads replies aloud with Piper, or ElevenLabs if a key is set.
@@ -153,6 +154,8 @@ systemctl --user daemon-reload
 systemctl --user enable --now gideon-wake.service gideon-agent.service
 ```
 
+If Gideon then can't open its browser, run `systemctl --user import-environment DISPLAY WAYLAND_DISPLAY` when your desktop starts.
+
 For development, `npm run tauri dev` runs the notch with live reload. Start the daemons separately.
 
 ---
@@ -176,6 +179,17 @@ When one is due, the notch opens and Gideon says it aloud. It stays in the notch
 Ask "what's on tomorrow?", "when is my dentist appointment?" or "am I free on Friday at three?". Declined invitations are left out. Gideon can't add or change events yet.
 
 Reading the calendar needs the internet. The offline model only sees the next two weeks.
+
+### Browser
+
+Ask "open YouTube", "search for flights to Accra" or "find the bakery's opening hours on their website". Gideon uses Chrome, Chromium, Brave, Edge or Vivaldi, in a window of its own.
+
+- **It asks first:** opening pages, searching, and following ordinary links happen straight away. Pressing buttons, sending forms, and typing words you didn't say wait for **Allow** in the notch. No answer within 2 minutes means no.
+- **It never types** passwords, security codes or card details. Do that yourself in the window, then ask Gideon to carry on.
+- **Its own profile:** it isn't signed in to your accounts. If you sign in to a site in its window, Gideon can use that account from then on. To sign it out of everything, close the window and delete `~/.local/share/gideon/browser`.
+- **Some sites won't work:** a few, including Google's sign-in, may refuse a browser that a program controls. Files it downloads aren't kept.
+
+When online, the text of pages Gideon reads is sent to Anthropic. The offline model can only open pages and search.
 
 ### Text-to-Speech Invocation
 
@@ -227,6 +241,8 @@ Put these in `~/.config/gideon/env`, one `NAME=value` per line.
 | `ANTHROPIC_API_KEY` | Key for the online model | *None (uses the offline model)* |
 | `GIDEON_ONLINE_MODEL` | Claude model to use | `claude-haiku-5-5` |
 | `GIDEON_OFFLINE_MODEL` | Ollama model to use | `qwen3.5:4b` |
+| `GIDEON_BROWSER` | Browser to use, as a command or path | The first one found |
+| `GIDEON_SEARCH_URL` | Search engine address, ending where the search words go | `https://duckduckgo.com/?q=` |
 | `GIDEON_HOME` | Project folder the notch runs scripts from | The folder it was built in |
 | `XDG_RUNTIME_DIR` | Directory used for audio FIFOs and PID tracking | `/tmp` |
 

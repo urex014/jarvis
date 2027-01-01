@@ -16,6 +16,7 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from browser import Browser
 from ipc import AGENT_SOCKET, APP_SOCKET, AppConnection
 from models import ModelError, Unreachable, ask_offline, ask_online
 from reminders import Reminders, describe
@@ -39,10 +40,15 @@ FORGET_AFTER_SECONDS = 10 * 60
 SNOOZE_MINUTES = 10
 # Later than this, a reminder is announced as missed.
 MISSED_AFTER = timedelta(minutes=2)
+PERMISSION_TIMEOUT = 120  # seconds
 
 
 class Agent:
-    def __init__(self, app: AppConnection, reminders: Reminders):
+    def __init__(self, app: AppConnection, reminders: Reminders, browser: Browser | None = None):
+        self.browser = browser
+        self.question: dict | None = None
+        self.next_question = 1
+        self.answer: asyncio.Future | None = None
         self.app = app
         self.reminders = reminders
         self.shown: list[dict] | None = None
@@ -66,6 +72,9 @@ class Agent:
         if self.task:
             self.task.cancel()
             self.task = None
+        self._hush()
+
+    def _hush(self):
         if self.speech and self.speech.returncode is None:
             self.speech.kill()
             # Killing the speech process leaves its audio player running.
@@ -97,7 +106,9 @@ class Agent:
         await self._speak(reply)
 
     async def _ask_models(self, messages: list[dict]) -> tuple[str, bool]:
-        tools = Toolbox(self.reminders, messages[-1]["content"])
+        request = messages[-1]["content"]
+        visit = self.browser.visit(request, self._ask_permission) if self.browser else None
+        tools = Toolbox(self.reminders, request, visit, self._status)
         try:
             return await self._stream(ask_online(messages, tools)), False
         except (Unreachable, ModelError) as e:
@@ -127,6 +138,29 @@ class Agent:
         if not text.strip():
             raise Unreachable("the model sent an empty reply")
         return text.strip()
+
+    async def _ask_permission(self, question: str) -> bool:
+        """Asks in the notch. Only a click there counts as yes, because speech can be misheard."""
+        self.question = {"id": self.next_question, "question": question}
+        self.next_question += 1
+        self.answer = asyncio.get_running_loop().create_future()
+        speaking = None
+        try:
+            if not self.app.send_event("permission", self.question):
+                return False
+            speaking = asyncio.create_task(self._speak(f"Sir, may I? {question}"))
+            return await asyncio.wait_for(self.answer, PERMISSION_TIMEOUT)
+        except TimeoutError:
+            return False
+        finally:
+            self.question = self.answer = None
+            if speaking and not speaking.done():
+                self._hush()
+            self.app.send_event("permission", {"id": 0, "question": ""})
+
+    def answer_permission(self, question_id: int, allowed: bool):
+        if self.question and self.question["id"] == question_id and not self.answer.done():
+            self.answer.set_result(allowed)
 
     async def watch_reminders(self):
         while True:
@@ -171,6 +205,8 @@ class Agent:
     def app_started(self):
         """The notch starts empty, so send it everything again."""
         self.shown = None
+        if self.question:
+            self.app.send_event("permission", self.question)
 
     async def _speak(self, text: str):
         self.speech = await asyncio.create_subprocess_exec(
@@ -200,6 +236,8 @@ async def serve(agent: Agent):
                 agent.finish_reminder(int(request["id"]))
             elif action == "snooze_reminder":
                 agent.snooze_reminder(int(request["id"]))
+            elif action == "answer_permission":
+                agent.answer_permission(int(request["id"]), request["allowed"] is True)
             elif prompt := request.get("prompt", "").strip():
                 agent.ask(prompt)
         except (ValueError, KeyError, TypeError, OSError) as e:
@@ -220,13 +258,15 @@ async def main():
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, done.set)
 
-    agent = Agent(AppConnection(APP_SOCKET), Reminders())
+    browser = Browser()
+    agent = Agent(AppConnection(APP_SOCKET), Reminders(), browser)
     server = await serve(agent)
     watcher = asyncio.create_task(agent.watch_reminders())
     logger.info("Ready.")
     await done.wait()
     watcher.cancel()
     server.close()
+    await browser.close()
     Path(AGENT_SOCKET).unlink(missing_ok=True)
 
 
