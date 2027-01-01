@@ -19,9 +19,9 @@ const RIGHT_ARMS: Record<Mood, string> = {
 };
 
 /** Gideon, drawn after the freelancer in the Outreachly brand book. */
-export default function Mascot({ mood, headOnly, className }: { mood: Mood; headOnly?: boolean; className: string }) {
+export default function Mascot({ mood, className }: { mood: Mood; className: string }) {
   return (
-    <svg viewBox={headOnly ? "285 385 300 262" : "255 385 372 402"} className={`overflow-visible ${className}`} aria-hidden="true">
+    <svg viewBox="255 385 372 402" className={`overflow-visible ${className}`} aria-hidden="true">
       <g className={`mascot mascot-${mood}`} strokeLinecap="round" fill="none">
         <g stroke={LIMBS} strokeWidth={43}>
           <path d="M385 710 L382 760" />
@@ -39,26 +39,16 @@ export default function Mascot({ mood, headOnly, className }: { mood: Mood; head
         </g>
         <Eyes mood={mood} />
         <Mouth mood={mood} />
-        {!headOnly && (
-          <g stroke={LIMBS} strokeWidth={43}>
-            <path d="M340 599 Q283 605 283 647" />
-            <path d={RIGHT_ARMS[mood]} className="mascot-arm" />
-          </g>
-        )}
+        <g stroke={LIMBS} strokeWidth={43} className="mascot-arms">
+          <path d="M340 599 Q283 605 283 647" />
+          <path d={RIGHT_ARMS[mood]} className="mascot-arm" />
+        </g>
       </g>
     </svg>
   );
 }
 
 function Eyes({ mood }: { mood: Mood }) {
-  if (mood === "idle") {
-    return (
-      <g stroke={DARK} strokeWidth={13}>
-        <path d="M360 531 Q387 484 414 531" />
-        <path d="M456 531 Q483 484 510 531" />
-      </g>
-    );
-  }
   // Looking up while thinking, and down when something's wrong.
   const [dx, dy] = mood === "thinking" ? [7, -9] : mood === "worried" ? [0, 6] : [0, 0];
   return (
@@ -86,6 +76,7 @@ function Mouth({ mood }: { mood: Mood }) {
   switch (mood) {
     case "listening":
       return <path d="M413 586 Q435 606 457 586" stroke={DARK} strokeWidth={11} />;
+    case "idle":
     case "thinking":
       return <path d="M418 594 H448" stroke={DARK} strokeWidth={11} />;
     case "worried":

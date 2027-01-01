@@ -51,11 +51,11 @@ fn forward_events(app: AppHandle) -> std::io::Result<()> {
 }
 
 #[tauri::command]
-fn resize_notch(app: AppHandle, width: i32, height: i32, open: bool) -> Result<(), String> {
+fn set_notch_area(app: AppHandle, width: i32, height: i32, open: bool) -> Result<(), String> {
     let window = app.get_webview_window("main").ok_or("No window")?;
     app.run_on_main_thread(move || {
-        if let Err(e) = notch::place(&window, width, height, open) {
-            eprintln!("Couldn't resize the notch: {e}");
+        if let Err(e) = notch::set_area(&window, width, height, open) {
+            eprintln!("Couldn't set the notch's area: {e}");
         }
     })
     .map_err(|e| e.to_string())
@@ -119,7 +119,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            resize_notch,
+            set_notch_area,
             start_listening,
             stop_listening,
             stop_everything,

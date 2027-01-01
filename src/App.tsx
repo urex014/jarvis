@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useReducer, useRef, useState } from "react";
+import { FormEvent, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { GideonEvent, initialState, Phase, reduce } from "./events";
@@ -8,7 +8,11 @@ import "./App.css";
 /** Keep in step with `CLOSED` in `src-tauri/src/notch.rs`. */
 const CLOSED = { width: 190, height: 32 };
 const OPEN_WIDTH = 480;
-const ANIMATION_MS = 220;
+/** As long as the slowest transition in `App.css`. */
+const OPENING_MS = 480;
+const CLOSING_MS = 260;
+/** Room below the notch for its bounce. */
+const BOUNCE = 24;
 const CLOSE_AFTER_MS = 4000;
 const CLOSE_AFTER_ERROR_MS = 10000;
 
@@ -24,6 +28,7 @@ export default function App() {
   const [draft, setDraft] = useState("");
   const [hovered, setHovered] = useState(false);
   const [panelHeight, setPanelHeight] = useState(0);
+  const areaHeight = useRef(CLOSED.height);
   const inputRef = useRef<HTMLInputElement>(null);
   const clicked = useRef(false);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -43,21 +48,26 @@ export default function App() {
     };
   }, []);
 
-  // The window is only as big as the notch, so it never blocks clicks around it.
-  useEffect(() => {
-    if (!open) {
-      const timer = setTimeout(() => invoke("resize_notch", { ...CLOSED, open }), ANIMATION_MS);
-      return () => clearTimeout(timer);
-    }
+  useLayoutEffect(() => {
     const panel = panelRef.current!;
-    const fit = () => {
-      setPanelHeight(panel.offsetHeight);
-      invoke("resize_notch", { width: OPEN_WIDTH, height: CLOSED.height + panel.offsetHeight, open });
-    };
-    const observer = new ResizeObserver(fit);
+    const measure = () => setPanelHeight(panel.offsetHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
     observer.observe(panel);
     return () => observer.disconnect();
-  }, [open]);
+  }, []);
+
+  // Clicks around the notch go to whatever is behind it. While it moves, its area covers where it was and will be.
+  useEffect(() => {
+    const setArea = (width: number, height: number) => {
+      areaHeight.current = height;
+      invoke("set_notch_area", { width, height, open }).catch(() => {});
+    };
+    const [width, height] = open ? [OPEN_WIDTH, CLOSED.height + panelHeight] : [CLOSED.width, CLOSED.height];
+    if (open) setArea(width, Math.max(areaHeight.current, height + BOUNCE));
+    const timer = setTimeout(() => setArea(width, height), open ? OPENING_MS : CLOSING_MS);
+    return () => clearTimeout(timer);
+  }, [open, panelHeight]);
 
   // A click means they want to type. Waking by voice leaves the keyboard alone.
   useEffect(() => {
@@ -131,20 +141,17 @@ export default function App() {
       style={{
         width: open ? OPEN_WIDTH : CLOSED.width,
         height: open ? CLOSED.height + panelHeight : CLOSED.height,
-        transitionDuration: `${ANIMATION_MS}ms`,
       }}
-      className={`mx-auto overflow-hidden bg-black text-neutral-100 transition-[width,height,border-radius] ease-out ${
-        open ? "rounded-b-3xl" : "rounded-b-2xl"
-      }`}
+      data-open={open}
+      className="notch relative mx-auto overflow-hidden bg-black text-neutral-100"
     >
       <button
         type="button"
         onClick={toggle}
         aria-expanded={open}
         style={{ height: CLOSED.height }}
-        className="flex w-full cursor-pointer items-center justify-center gap-2 text-xs font-medium outline-none focus-visible:underline"
+        className="flex w-full cursor-pointer items-center justify-center text-xs font-medium outline-none focus-visible:underline"
       >
-        {!open && <Mascot mood={mood} headOnly className="h-[27px] self-end" />}
         <span role="status">{phase === "idle" && due.length ? reminderCount(due.length) : permission ? "May I?" : LABELS[phase]}</span>
       </button>
 
@@ -152,10 +159,10 @@ export default function App() {
         ref={panelRef}
         inert={!open}
         style={{ width: OPEN_WIDTH }}
-        className={`flex flex-col gap-3 px-5 pb-5 pt-2 transition-opacity ${open ? "opacity-100" : "opacity-0"}`}
+        className="notch-panel absolute left-1/2 flex -translate-x-1/2 flex-col gap-3 px-5 pb-5 pt-2"
       >
-        <div className="flex items-center gap-4">
-          <Mascot mood={mood} className="h-24 shrink-0" />
+        <div className="flex min-h-24 items-center gap-4">
+          <div className="w-[89px] shrink-0" />
           <div className="flex min-w-0 flex-1 flex-col gap-2">
             {phase !== "listening" && !prompt && !error && (
               <p className="text-[15px]">{due.length ? "You asked me to remind you, Sir." : "What can I do for you, Sir?"}</p>
@@ -214,6 +221,9 @@ export default function App() {
           )}
         </form>
       </div>
+
+      {/* One mascot for both sizes, so he moves between them. */}
+      <Mascot mood={mood} className="notch-mascot pointer-events-none absolute left-0 top-0 h-24" />
     </main>
   );
 }
