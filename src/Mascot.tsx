@@ -77,6 +77,7 @@ function Mouth({ mood }: { mood: Mood }) {
     case "listening":
       return <path d="M413 586 Q435 606 457 586" stroke={DARK} strokeWidth={11} />;
     case "idle":
+      return <path d="M415 588 Q435 602 455 588" stroke={DARK} strokeWidth={11} />;
     case "thinking":
       return <path d="M418 594 H448" stroke={DARK} strokeWidth={11} />;
     case "worried":
