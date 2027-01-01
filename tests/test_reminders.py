@@ -101,17 +101,26 @@ class ToolboxTest(unittest.TestCase):
 
 
     def test_spots_claims_with_nothing_behind_them(self):
-        for reply in ("I will remind you on Monday, Sir.", "I've cancelled it.", "You have no reminders, Sir."):
+        for reply in ("I will remind you on Monday.", "I've cancelled it.", "You have no reminders."):
             self.assertTrue(self.tools.is_unbacked(reply), reply)
         for reply in ("What time should I remind you?", "I can't remind you of that.", "The capital is Accra."):
             self.assertFalse(self.tools.is_unbacked(reply), reply)
         self.tools.run("list_reminders", {})
-        self.assertFalse(self.tools.is_unbacked("You have no reminders, Sir."))
+        self.assertFalse(self.tools.is_unbacked("You have no reminders."))
         self.assertFalse(self.tools.is_unbacked("You have a reminder for the gym, set for tomorrow at 18:00."))
         self.assertTrue(self.tools.is_unbacked("I'll move your gym reminder. The old reminder has been cancelled."))
-        self.assertTrue(self.tools.is_unbacked("I have cancelled the dentist reminder. Anything else, Sir?"))
+        self.assertTrue(self.tools.is_unbacked("I have cancelled the dentist reminder. Anything else?"))
         self.tools.request = "move my gym reminder to seven"
-        self.assertTrue(self.tools.is_unbacked("Sir, I am moving your gym reminder to 19:00."))
+        self.assertTrue(self.tools.is_unbacked("Fine, I am moving your gym reminder to 19:00."))
+
+    def test_spots_a_casual_claim(self):
+        self.tools.request = "move the gym one to seven"
+        for reply in ("Fine, moved.", "Done. Try not to skip it.", "Ugh. Fine. It's done."):
+            self.assertTrue(self.tools.is_unbacked(reply), reply)
+        id = self.reminders.add("gym", datetime.now() + timedelta(hours=1))
+        self.tools.run("move_reminder", {"id": id, "in_minutes": 5})
+        self.assertFalse(self.tools.is_unbacked("Fine, moved."))
+        self.assertIn("Reminder moved to", self.tools.summary())
 
     def test_daily_starts_at_the_first_chance(self):
         in_three_days = datetime.now() + timedelta(days=3, minutes=5)
@@ -171,7 +180,7 @@ class AgentTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.spoken, self.app.events), ([], []))
         self.app.running = True
         await asyncio.sleep(2)
-        self.assertEqual(self.spoken, ["Sir, a reminder: call mum."])
+        self.assertEqual(self.spoken, ["Hey. You told me to nag you: call mum."])
         self.assertEqual([event for event, _ in self.app.events], ["reminders"])
         self.agent.app_started()
         await asyncio.sleep(1.1)
@@ -180,7 +189,7 @@ class AgentTest(unittest.IsolatedAsyncioTestCase):
 
     def test_announces_missed_reminders(self):
         self.agent.unannounced = [{"text": "call mum", "at": datetime.now() - timedelta(days=1)}]
-        self.assertIn("you missed a reminder from yesterday", self.agent._announcement())
+        self.assertIn("you missed this one from yesterday", self.agent._announcement())
 
 
 if __name__ == "__main__":

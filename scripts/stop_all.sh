@@ -20,4 +20,4 @@ pkill -f "pw-record" 2>/dev/null || true
 # Clean sockets
 rm -f /tmp/gideon.sock /tmp/gideon_agent.sock
 
-echo "All Gideon subsystems deactivated, Sir."
+echo "Gideon's off."

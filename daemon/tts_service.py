@@ -198,7 +198,7 @@ def speak_text(text: str, socket_path: str = APP_SOCKET, model_path: str = DEFAU
 
 def main():
     parser = argparse.ArgumentParser(description="Gideon Text-to-Speech Engine & Playback")
-    parser.add_argument("text", nargs="?", default="All systems nominal, Sir. Awaiting your directive.", help="Text to speak")
+    parser.add_argument("text", nargs="?", default="Testing, testing. Yes, I can talk. Try to contain yourself.", help="Text to speak")
     parser.add_argument("--socket-path", default=APP_SOCKET, help="Tauri Unix domain socket path")
     parser.add_argument("--model-path", default=DEFAULT_PIPER_MODEL, help="Path to Piper ONNX model")
 

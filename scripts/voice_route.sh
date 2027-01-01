@@ -20,7 +20,7 @@ log() {
 }
 
 start_routing() {
-    log "Initializing microphone stream routing..."
+    log "Starting the microphone..."
 
     # Ensure any previous recorder or STT processes are cleanly stopped first
     stop_routing >/dev/null 2>&1 || true

@@ -13,7 +13,7 @@ PYTHON_BIN="${PROJECT_DIR}/.venv/bin/python"
 CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/gideon/env"
 if [[ -f "$CONFIG" ]]; then set -a; source "$CONFIG"; set +a; fi
 
-echo "=== Initializing Gideon Core Infrastructure ==="
+echo "Starting Gideon..."
 
 # 1. Start the Gideon app (the notch)
 APP_BIN="${PROJECT_DIR}/src-tauri/target/release/gideon-ui"
@@ -49,5 +49,5 @@ else
     echo "Wake Word Daemon is already active."
 fi
 
-echo "=== All Gideon subsystems operational ==="
+echo "Gideon's up."
 echo "Say 'Gideon' or 'Hey Gideon' or click the notch."

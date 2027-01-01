@@ -162,6 +162,8 @@ For development, `npm run tauri dev` runs the notch with live reload. Start the 
 
 ## Using Gideon
 
+Gideon is casual and sarcastic. To change how he talks, edit `SYSTEM` in `daemon/models.py`.
+
 - **By voice:** say "Gideon", then ask. The notch opens and shows what it hears.
 - **By typing:** click the notch, type and press Enter.
 - **To stop:** press Stop or Escape, or say "Gideon stop".
@@ -196,11 +198,11 @@ When online, the text of pages Gideon reads is sent to Anthropic. The offline mo
 To test or trigger voice synthesis manually from the command line:
 
 ```bash
-# Default status diagnostic
+# A test line
 ./scripts/speak.sh
 
 # Custom phrase
-./scripts/speak.sh "Diagnostics confirm all systems are operating within optimal parameters, Sir."
+./scripts/speak.sh "Say something nice about me."
 ```
 
 ### Manual Microphone Routing

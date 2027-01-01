@@ -1,6 +1,7 @@
 """What the models can do besides talk. Each tool checks its own input, because models make mistakes."""
 
 import asyncio
+import random
 import re
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
@@ -155,7 +156,15 @@ CLAIMS_BROWSING = re.compile(r"\bI(?:[’']ve| have)? (?:just )?(opened|searched
 CLAIMS_SENDING = re.compile(
     r"\bI(?:[’']ve| have)? (?:just )?(sent|submitted|ordered|booked|bought|paid|posted|signed|subscribed)\b", re.IGNORECASE
 )
+# "Fine, moved." says it's done without saying what.
+SAYS_DONE = re.compile(
+    r"^(?:\w+[,.!]+\s+)*(?:it[’']s |all |consider it )?(done|sorted|set|moved|noted|cancelled|canceled|deleted|gone)\b", re.IGNORECASE
+)
 ADMITS_IT_CANNOT = re.compile(r"\b(can't|can’t|cannot|couldn't|couldn’t|unable)\b", re.IGNORECASE)
+
+
+# For when the tools speak for a model.
+OPENERS = ("Done.", "Fine, done.", "There you go.", "Sorted.", "Ugh, fine.", "Look at us, being organised.")
 
 
 class ToolError(Exception):
@@ -254,6 +263,8 @@ class Toolbox:
             return False
         if (CLAIMS_BROWSING.search(claims) and not self.changes) or (CLAIMS_SENDING.search(claims) and not self.allowed):
             return True
+        if ASKS_FOR_A_CHANGE.search(self.request) and not self.changes and SAYS_DONE.search(claims):
+            return True
         about_reminders = ABOUT_REMINDERS.search(claims)
         if ABOUT_CALENDAR.search(self.request) or "calendar" in claims.lower():
             if CLAIMS_A_CALENDAR_CHANGE.search(claims) and not self.allowed:
@@ -263,6 +274,10 @@ class Toolbox:
         if not about_reminders:
             return False
         return not self.used or bool(ASKS_FOR_A_CHANGE.search(self.request) or CLAIMS_A_CHANGE.search(claims))
+
+    def summary(self) -> str:
+        """What was done, for the user."""
+        return f"{random.choice(OPENERS)} {' '.join(self.changes)}"
 
     def _changed(self, message: str) -> str:
         self.reminders_changed = True

@@ -232,13 +232,13 @@ class CalendarToolTest(unittest.TestCase):
         self.assertTrue(self.run_with([], first_day="soon")[1])
 
     def test_spots_invented_answers(self):
-        self.assertTrue(self.tools.is_unbacked("You have a meeting at nine, Sir."))
-        self.assertTrue(self.tools.is_unbacked("Nothing is on tomorrow, Sir."))
-        self.assertFalse(self.tools.is_unbacked("I can't add events yet, Sir."))
+        self.assertTrue(self.tools.is_unbacked("You have a meeting at nine."))
+        self.assertTrue(self.tools.is_unbacked("Nothing is on tomorrow."))
+        self.assertFalse(self.tools.is_unbacked("I can't add events yet."))
         self.run_with([])
-        self.assertFalse(self.tools.is_unbacked("You have a meeting scheduled at nine, Sir."))
-        self.assertTrue(self.tools.is_unbacked("I've added lunch to your calendar, Sir."))
-        self.assertTrue(self.tools.is_unbacked("I'll remind you before the meeting, Sir."))
+        self.assertFalse(self.tools.is_unbacked("You have a meeting scheduled at nine."))
+        self.assertTrue(self.tools.is_unbacked("I've added lunch to your calendar."))
+        self.assertTrue(self.tools.is_unbacked("I'll remind you before the meeting."))
         self.tools.request = "what reminders do I have"
         self.tools.read_calendar = False
         self.assertFalse(self.tools.is_unbacked("You have a reminder for your dentist appointment on Sunday."))

@@ -218,11 +218,11 @@ class BrowserTest(unittest.IsolatedAsyncioTestCase):
     async def test_tools_report_what_was_done(self):
         steps = []
         tools = Toolbox(Reminders(":memory:"), "open the shop", self.visit, steps.append)
-        self.assertTrue(tools.is_unbacked("I've opened the shop, Sir."))
+        self.assertTrue(tools.is_unbacked("I've opened the shop."))
         self.assertFalse((await tools.run_async("open_page", {"url": "http://www.shop.example/"}))[1])
         self.assertEqual((tools.changes, steps), (["Opened shop.example."], ["Opening a page"]))
-        self.assertFalse(tools.is_unbacked("I've opened the shop, Sir."))
-        self.assertTrue(tools.is_unbacked("I've sent your message, Sir."))
+        self.assertFalse(tools.is_unbacked("I've opened the shop."))
+        self.assertTrue(tools.is_unbacked("I've sent your message."))
         self.assertTrue((await tools.run_async("click", {"ref": "e999"}))[1])
         self.assertTrue((await tools.run_async("click", {"ref": "css=button"}))[1])
         self.assertTrue((await tools.run_async("read_page", {"part": "x"}))[1])

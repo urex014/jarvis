@@ -97,7 +97,7 @@ class Agent:
             return
         except Exception:
             logger.exception("Couldn't answer")
-            self._fail("Something went wrong. See /tmp/gideon_agent.log.")
+            self._fail("Well, that broke. The details are in /tmp/gideon_agent.log.")
             return
 
         self.history = [*messages, {"role": "assistant", "content": reply}][-2 * MAX_TURNS:]
@@ -114,7 +114,7 @@ class Agent:
         except (Unreachable, ModelError) as e:
             if tools.changes:
                 # It failed after doing the job. Asking the other model would do it twice.
-                return " ".join(tools.changes), False
+                return tools.summary(), False
             if isinstance(e, ModelError):
                 raise
             online_problem = str(e)
@@ -125,10 +125,10 @@ class Agent:
             return await self._stream(ask_offline(messages, tools)), True
         except Unreachable as e:
             if tools.changes:
-                return " ".join(tools.changes), True
+                return tools.summary(), True
             logger.error("Offline model unavailable: %s", e)
             if "API key" in online_problem:
-                raise ModelError("Add an Anthropic API key to ~/.config/gideon/env to use Gideon.") from e
+                raise ModelError("I need a brain first. Add an Anthropic API key to ~/.config/gideon/env.") from e
             raise ModelError(f"Couldn't reach Claude, and {e}. Run scripts/setup_offline.sh.") from e
 
     async def _stream(self, replies) -> str:
@@ -148,7 +148,7 @@ class Agent:
         try:
             if not self.app.send_event("permission", self.question):
                 return False
-            speaking = asyncio.create_task(self._speak(f"Sir, may I? {question}"))
+            speaking = asyncio.create_task(self._speak(f"Quick one, can I do this? {question}"))
             return await asyncio.wait_for(self.answer, PERMISSION_TIMEOUT)
         except TimeoutError:
             return False
@@ -184,11 +184,11 @@ class Agent:
     def _announcement(self) -> str:
         due, self.unannounced = self.unannounced, []
         if len(due) > 1:
-            return f"Sir, you have {len(due)} reminders. The first is: {due[0]['text']}."
+            return f"You've got {len(due)} reminders piling up. First one: {due[0]['text']}."
         [reminder] = due
         if datetime.now() - reminder["at"] > MISSED_AFTER:
-            return f"Sir, you missed a reminder from {describe(reminder['at'])}: {reminder['text']}."
-        return f"Sir, a reminder: {reminder['text']}."
+            return f"Bit late, but you missed this one from {describe(reminder['at'])}: {reminder['text']}."
+        return f"Hey. You told me to nag you: {reminder['text']}."
 
     def _busy(self) -> bool:
         """Whether speaking now would talk over a conversation."""

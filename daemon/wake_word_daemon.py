@@ -73,7 +73,7 @@ def run_daemon(model_path: str, socket_path: str, voice_script: str, device=None
 
     SetLogLevel(-1) # Quiet Vosk internal logging
 
-    logger.info("Initializing Vosk wake word engine...")
+    logger.info("Starting the wake word engine...")
     if not os.path.exists(model_path):
         logger.info("Model path %s not found. Attempting automatic download (en-us)...", model_path)
         model = Model(lang="en-us")
@@ -102,7 +102,7 @@ def run_daemon(model_path: str, socket_path: str, voice_script: str, device=None
             channels=1,
             callback=audio_callback
         ):
-            logger.info("Gideon is listening. Standing by for wake directives, Sir.")
+            logger.info('Listening for "Gideon".')
             while running:
                 try:
                     data = audio_queue.get(timeout=0.5)
@@ -128,7 +128,7 @@ def run_daemon(model_path: str, socket_path: str, voice_script: str, device=None
                             logger.debug("Wake phrase '%s' ignored due to cooldown.", text)
                 else:
                     # Check partial result only for clear, multi-word or unambiguous phrases
-                    # NEVER trigger on 1-syllable partial tokens (like 'stop' which triggers on 's' in 'Sir' or 'systems')
+                    # NEVER trigger on 1-syllable partial tokens (like 'stop' which triggers on 's' in 'systems')
                     if not os.path.exists("/tmp/gideon_is_speaking"):
                         partial = json.loads(recognizer.PartialResult())
                         partial_text = partial.get("partial", "").strip().lower()

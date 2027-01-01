@@ -16,6 +16,8 @@ const BOUNCE = 24;
 const CLOSE_AFTER_MS = 4000;
 const CLOSE_AFTER_ERROR_MS = 10000;
 
+const GREETINGS = ["What now?", "Oh good, you again.", "Go on, impress me.", "You rang?", "What did we forget this time?"];
+
 const LABELS: Record<Phase, string> = {
   idle: "Gideon",
   listening: "Listening",
@@ -26,6 +28,7 @@ const LABELS: Record<Phase, string> = {
 export default function App() {
   const [state, dispatch] = useReducer(reduce, initialState);
   const [draft, setDraft] = useState("");
+  const [greeting, setGreeting] = useState(GREETINGS[0]);
   const [hovered, setHovered] = useState(false);
   const [panelHeight, setPanelHeight] = useState(0);
   const areaHeight = useRef(CLOSED.height);
@@ -71,6 +74,7 @@ export default function App() {
 
   // A click means they want to type. Waking by voice leaves the keyboard alone.
   useEffect(() => {
+    if (open) setGreeting(GREETINGS[Math.floor(Math.random() * GREETINGS.length)]);
     if (open && clicked.current) inputRef.current?.focus();
     clicked.current = false;
   }, [open]);
@@ -152,7 +156,7 @@ export default function App() {
         style={{ height: CLOSED.height }}
         className="flex w-full cursor-pointer items-center justify-center text-xs font-medium outline-none focus-visible:underline"
       >
-        <span role="status">{phase === "idle" && due.length ? reminderCount(due.length) : permission ? "May I?" : LABELS[phase]}</span>
+        <span role="status">{phase === "idle" && due.length ? reminderCount(due.length) : permission ? "Can I?" : LABELS[phase]}</span>
       </button>
 
       <div
@@ -165,15 +169,15 @@ export default function App() {
           <div className="w-[89px] shrink-0" />
           <div className="flex min-w-0 flex-1 flex-col gap-2">
             {phase !== "listening" && !prompt && !error && (
-              <p className="text-[15px]">{due.length ? "You asked me to remind you, Sir." : "What can I do for you, Sir?"}</p>
+              <p className="text-[15px]">{due.length ? "Don't shoot the messenger. You asked for this." : greeting}</p>
             )}
-            {phase === "listening" && !prompt && <p className="text-sm text-neutral-400">Go ahead, I'm listening.</p>}
+            {phase === "listening" && !prompt && <p className="text-sm text-neutral-400">Go on, I'm all ears.</p>}
             {prompt && <p className="text-sm text-neutral-400">{prompt}</p>}
             {phase === "thinking" && status !== LABELS.thinking && !reply && !permission && <p className="text-sm text-cyan-300">{status}</p>}
             {reply && (
               <p className="max-h-48 select-text overflow-y-auto whitespace-pre-wrap text-[15px] leading-relaxed">{reply}</p>
             )}
-            {offline && reply && <p className="text-xs text-neutral-400">Answered offline, so it may be less accurate.</p>}
+            {offline && reply && <p className="text-xs text-neutral-400">That was my offline brain, so maybe double-check it.</p>}
             {error && (
               <p role="alert" className="text-sm text-red-300">
                 {error}
