@@ -2,7 +2,7 @@
 
 A desktop assistant for Linux that lives in a notch at the top of your screen. Say its name or click it, ask by voice or by typing, and it answers in the notch and out loud.
 
-Reminders, calendar and financial tools are planned and not built yet.
+It can set reminders and read your Google Calendar. Adding calendar events and financial tools are planned and not built yet.
 
 ---
 
@@ -25,6 +25,7 @@ flowchart LR
 - **Transcription** (`daemon/transcription_service.py`): turns speech into text offline and hands the prompt over after 0.9s of silence.
 - **Agent** (`daemon/agent.py`, `daemon/models.py`): asks Claude Haiku 5.5, or a local Qwen model if Claude can't be reached. Besides talking, it can only use the tools in `daemon/tools.py`; it has no access to your files or commands.
 - **Reminders** (`daemon/reminders.py`): kept in `~/.local/share/gideon/gideon.db`, on this computer only. When online, reminder text is sent to Anthropic if Gideon needs it to answer you.
+- **Calendar** (`daemon/google_calendar.py`): reads your Google Calendar when you ask, and can't change it. Nothing from it is saved on your computer. When online, the titles, times and places of the events it looks up are sent to Anthropic so it can answer.
 - **Speech** (`daemon/tts_service.py`): reads replies aloud with Piper, or ElevenLabs if a key is set.
 
 ---
@@ -106,6 +107,28 @@ mkdir -p ~/.config/gideon
 
 Your voice is always transcribed on your computer. When online, the text of your requests is sent to Anthropic.
 
+### 6. Connect Google Calendar (optional)
+
+Google only lets registered apps read a calendar, so you register your own copy of Gideon once. It's free.
+
+1. In the [Google Cloud Console](https://console.cloud.google.com), create a project called Gideon.
+2. Search for **Google Calendar API** and turn it on.
+3. Open **Google Auth Platform**, press **Get started**, and choose **External** as the audience.
+4. Under **Audience**, press **Publish app**. If you leave it in testing, Google signs Gideon out every 7 days.
+5. Under **Clients**, create a client of the type **Desktop app** and download its JSON file.
+6. Move that file into place and sign in:
+
+   ```bash
+   mkdir -p ~/.config/gideon
+   mv ~/Downloads/client_secret_*.json ~/.config/gideon/google_client.json
+   chmod 600 ~/.config/gideon/google_client.json
+   ./scripts/connect_calendar.sh
+   ```
+
+Google will warn that it hasn't verified the app. That's expected, because the app is your own: choose **Advanced**, then continue. Tick both permissions. Gideon asks only to see your events and your list of calendars.
+
+It reads the calendars that are ticked in Google Calendar. To disconnect, delete `~/.config/gideon/google_token.json` and remove Gideon from your [Google connections](https://myaccount.google.com/connections).
+
 ---
 
 ## Running
@@ -147,6 +170,12 @@ The notch closes 4 seconds after it finishes, unless your pointer is over it or 
 Ask in your own words: "remind me to call mum at five", "remind me every weekday at eight to take my pills", "what reminders do I have?" or "cancel the dentist one".
 
 When one is due, the notch opens and Gideon says it aloud. It stays in the notch until you press **Done** or **In 10 min**. If the computer was off or asleep, it comes up when Gideon is next running.
+
+### Calendar
+
+Ask "what's on tomorrow?", "when is my dentist appointment?" or "am I free on Friday at three?". Declined invitations are left out. Gideon can't add or change events yet.
+
+Reading the calendar needs the internet. The offline model only sees the next two weeks.
 
 ### Text-to-Speech Invocation
 
