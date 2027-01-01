@@ -2,7 +2,7 @@
 
 A desktop assistant for Linux that lives in a notch at the top of your screen. Say its name or click it, ask by voice or by typing, and it answers in the notch and out loud.
 
-It can set reminders, read your Google Calendar, answer questions about your bank statements and use a web browser. Adding calendar events is planned and not built yet.
+It can set reminders, read your Google Calendar, answer questions about your spending and use a web browser. Adding calendar events is planned and not built yet.
 
 ---
 
@@ -27,7 +27,7 @@ flowchart LR
 - **Browser** (`daemon/browser.py`): opens pages, searches, reads, clicks and types in its own browser window, and asks you before it sends or presses anything.
 - **Reminders** (`daemon/reminders.py`): kept in `~/.local/share/gideon/gideon.db`, on this computer only. When online, reminder text is sent to Anthropic if Gideon needs it to answer you.
 - **Calendar** (`daemon/google_calendar.py`): reads your Google Calendar when you ask, and can't change it. Nothing from it is saved on your computer. When online, the titles, times and places of the events it looks up are sent to Anthropic so it can answer.
-- **Money** (`daemon/statements.py`, `daemon/money.py`): reads PDF bank statements you put in a folder and adds them up on this computer, in `~/.local/share/gideon/money.db`. It never connects to your bank. When online, the totals and payments needed for an answer are sent to Anthropic, without account, card or phone numbers.
+- **Money** (`daemon/statements.py`, `daemon/money.py`): reads PDF bank statements you put in a folder and adds them up on this computer, in `~/.local/share/gideon/money.db`. It never connects to your bank. If you connect Gmail, it also reads GTBank's alert emails (`daemon/alerts.py`). When online, the totals and payments needed for an answer are sent to Anthropic, without account, card or phone numbers.
 - **Speech** (`daemon/tts_service.py`): reads replies aloud with Piper, or ElevenLabs if a key is set.
 
 ---
@@ -131,6 +131,24 @@ Google will warn that it hasn't verified the app. That's expected, because the a
 
 It reads the calendars that are ticked in Google Calendar. To disconnect, delete `~/.config/gideon/google_token.json` and remove Gideon from your [Google connections](https://myaccount.google.com/connections).
 
+### 7. Connect Gmail for GTBank alerts (optional)
+
+Gideon can read GTBank's alert emails, so he knows what you spent without waiting for a statement.
+
+1. Do steps 1 to 6 above first, if you haven't. It's the same Google project and client file.
+2. In the same project, search for **Gmail API** and turn it on.
+3. Sign in with the Google account that gets the alerts:
+
+   ```bash
+   ./scripts/connect_gmail.sh
+   ```
+
+Google has no permission for one sender only, so its page says Gideon can read all your email. Gideon only asks Gmail for messages from `GeNS@gtbank.com`, and he can't send, change or delete anything. He skips messages that Google couldn't confirm came from the bank, and tells you.
+
+The first time, he reads the last 90 days. After that he checks every 2 minutes. Payments are kept in `~/.local/share/gideon/money.db`, and the access is kept in `~/.config/gideon/gmail_token.json`. Don't share that file.
+
+If Google signs him out, he tells you once and you run the script again. To disconnect, delete `gmail_token.json` and remove Gideon from your [Google connections](https://myaccount.google.com/connections). That also disconnects the calendar.
+
 ---
 
 ## Running
@@ -207,12 +225,12 @@ Download statements from your bank as PDFs and put them in `~/Gideon/Statements`
 - "Keep me under 50k a month on eating out", or "set a budget of 200k for everything".
 - "How am I doing on my budget?" or "drop the eating out budget".
 
-When a new statement shows you've used 80% of a budget, and again when you go over, Gideon says so and it stays in the notch until you press **Done**. He only finds out from statements, so download one every week or so if you want the warning in time.
+When a new statement shows you've used 80% of a budget, and again when you go over, Gideon says so and it stays in the notch until you press **Done**. He only finds out from statements and alert emails. Without Gmail connected, download a statement every week or so if you want the warning in time.
 
 Good to know:
 
 - **Wrong figures are refused.** Gideon follows the running balance down the statement. If a line doesn't add up, he doesn't use that file and tells you why. Statements without a running balance can't be checked this way, and he says so.
-- **He only knows what's in the files.** Overlapping statements are fine: nothing counts twice.
+- **He only knows what the bank sent.** Overlapping statements and alerts are fine: nothing counts twice. Alerts can miss some charges, so add a statement now and then. It replaces the alerts for the same days.
 - **Password-protected PDFs:** add `STATEMENT_PASSWORD=...` to `~/.config/gideon/env` and restart Gideon. Scanned statements can't be read.
 - **Out loud:** replies about money always use the voice on this computer, even if you've set an ElevenLabs key.
 - **Starting over:** delete `~/.local/share/gideon/money.db`. Gideon reads the folder again, but forgets your budgets and category corrections.

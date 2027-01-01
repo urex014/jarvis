@@ -373,6 +373,12 @@ def _find_date(text: str) -> re.Match | None:
     return ISO_DATE.search(text) or next((m for p in NAMED_DATES if (m := p.search(text))), None) or NUMBER_DATE.search(text)
 
 
+def find_day(text: str) -> date | None:
+    """The date in a short text, with the day before the month."""
+    found = _find_date(text)
+    return _date(found, False, None) if found and found["year"] else None
+
+
 def _transactions(rows: list[Row], everything: str) -> tuple[list[Transaction], list[int | None]]:
     numbers = [m for r in rows if (m := _find_date(r.date_text)) and "first" in m.groupdict()]
     month_first = any(int(m["second"]) > 12 for m in numbers)

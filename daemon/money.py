@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
+import alerts
 import statements
 from reminders import DATABASE
 from statements import Statement, StatementError
@@ -27,6 +28,7 @@ MONEY_DATABASE = DATABASE.with_name("money.db")
 SYMBOLS = {"NGN": "₦", "GBP": "£", "EUR": "€", "USD": "$", "INR": "₹", "GHS": "₵"}
 OWN_TRANSFERS = "between my accounts"  # neither spending nor income
 OTHER = "other"
+ALERT_DAYS = 90  # how far back to look the first time
 EVERYTHING = "all spending"  # a budget for everything together
 CLOSE_TO_BUDGET = 0.8
 # The first match wins. Short words need their own boundaries so "bolt" doesn't match "Bolton".
@@ -135,7 +137,13 @@ class Money:
             );
             CREATE TABLE IF NOT EXISTS categories (words TEXT PRIMARY KEY, category TEXT);
             CREATE TABLE IF NOT EXISTS budgets (category TEXT PRIMARY KEY, amount INTEGER);
-            CREATE TABLE IF NOT EXISTS told (what TEXT PRIMARY KEY);"""
+            CREATE TABLE IF NOT EXISTS told (what TEXT PRIMARY KEY);
+            CREATE TABLE IF NOT EXISTS emails (id TEXT PRIMARY KEY, kind TEXT);
+            CREATE TABLE IF NOT EXISTS alerts (
+                id TEXT PRIMARY KEY, account TEXT, currency TEXT, day TEXT, text TEXT, amount INTEGER, balance INTEGER,
+                reference TEXT, UNIQUE (account, currency, day, text, amount, balance, reference)
+            );
+            CREATE TABLE IF NOT EXISTS alert_checks (only INTEGER PRIMARY KEY CHECK (only = 1), first_day TEXT, last_day TEXT);"""
         )
         return db
 
@@ -218,9 +226,11 @@ class Money:
         db = self._open()
         try:
             rules = db.execute("SELECT * FROM categories ORDER BY length(words) DESC").fetchall()
-            rows = db.execute(
-                "SELECT * FROM transactions WHERE day BETWEEN ? AND ? ORDER BY day, id", (first.isoformat(), last.isoformat())
-            ).fetchall()
+            rows = [
+                row
+                for row in [*db.execute("SELECT * FROM transactions ORDER BY day, id"), *_not_in_statements(db)]
+                if first.isoformat() <= row["day"] <= last.isoformat()
+            ]
         finally:
             db.close()
         found = []
@@ -233,7 +243,85 @@ class Money:
             if categories and category not in categories:
                 continue
             found.append(Entry(date.fromisoformat(row["day"]), row["text"], row["amount"], row["currency"], category))
-        return found
+        return sorted(found, key=lambda e: e.day)
+
+    def read_alerts(self, today: date) -> list[str]:
+        """Gets new alert emails. Returns what the user should know about ones that weren't counted."""
+        db = self._open()
+        try:
+            known = {row["id"] for row in db.execute("SELECT id FROM emails")}
+            checked = db.execute("SELECT * FROM alert_checks").fetchone()
+        finally:
+            db.close()
+        first = date.fromisoformat(checked["first_day"]) if checked else today - timedelta(days=ALERT_DAYS)
+        # Look a few days back each time, because emails can arrive late.
+        since = date.fromisoformat(checked["last_day"]) - timedelta(days=3) if checked else first
+        unreadable = unverified = 0
+        more = True
+        while more:
+            found = alerts.fetch(since, known)
+            self._save_alerts(found)
+            known |= {*found.alerts, *found.other, *found.unverified, *found.unreadable}
+            unreadable, unverified, more = unreadable + len(found.unreadable), unverified + len(found.unverified), found.more
+        db = self._open()
+        try:
+            with db:
+                db.execute("INSERT OR REPLACE INTO alert_checks VALUES (1, ?, ?)", (first.isoformat(), today.isoformat()))
+        finally:
+            db.close()
+        problems = []
+        if unreadable:
+            problems.append(f"I couldn't read {unreadable} of your GTBank alert emails, so those payments aren't counted.")
+        if unverified:
+            problems.append(f"Google couldn't confirm that {unverified} of your GTBank emails really came from the bank, so "
+                            "they aren't counted. Be careful with them.")
+        return problems
+
+    def _save_alerts(self, found: alerts.Fetched):
+        db = self._open()
+        try:
+            with db:
+                for kind in ("other", "unverified", "unreadable"):
+                    db.executemany("INSERT OR IGNORE INTO emails VALUES (?, ?)", [(id, kind) for id in getattr(found, kind)])
+                for id, a in found.alerts.items():
+                    db.execute("INSERT OR IGNORE INTO emails VALUES (?, 'alert')", (id,))
+                    # The bank sometimes sends the same alert twice.
+                    balance = a.balance if a.balance is not None else ""
+                    db.execute(
+                        "INSERT OR IGNORE INTO alerts VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                        (id, a.account, a.currency, a.day.isoformat(), a.text, a.amount, balance, a.reference),
+                    )
+        finally:
+            db.close()
+
+    def alert_summary(self) -> str:
+        db = self._open()
+        try:
+            count = db.execute("SELECT count(*) FROM alerts").fetchone()[0]
+        finally:
+            db.close()
+        return f"Gideon has read {count} GTBank alert{'' if count == 1 else 's'} from the last {ALERT_DAYS} days."
+
+    def alert_period(self) -> tuple[date, date] | None:
+        """The days after the last statement that are only known from alert emails."""
+        db = self._open()
+        try:
+            checked = db.execute("SELECT * FROM alert_checks").fetchone()
+            if not checked or not db.execute("SELECT 1 FROM alerts").fetchone():
+                return None
+        finally:
+            db.close()
+        first, last = date.fromisoformat(checked["first_day"]), date.fromisoformat(checked["last_day"])
+        periods, _ = self.coverage()
+        if periods and periods[-1][1] >= first:
+            first = periods[-1][1]
+        return (first, last) if first <= last else None
+
+    def newest_day(self) -> date | None:
+        """The last day anything is known about."""
+        periods, _ = self.coverage()
+        recent = self.alert_period()
+        return max([p[1] for p in periods[-1:]] + [p[1] for p in [recent] if p], default=None)
 
     def set_category(self, words: str, category: str) -> int:
         """Returns how many known transactions it applies to."""
@@ -241,7 +329,10 @@ class Money:
         try:
             with db:
                 db.execute("INSERT OR REPLACE INTO categories VALUES (?, ?)", (_plain(words), category))
-            return sum(_plain(words) in _plain(row["text"]) for row in db.execute("SELECT text FROM transactions"))
+            return sum(
+                _plain(words) in _plain(row["text"])
+                for row in [*db.execute("SELECT text FROM transactions"), *_not_in_statements(db)]
+            )
         finally:
             db.close()
 
@@ -264,7 +355,10 @@ class Money:
         try:
             rows = db.execute("SELECT * FROM budgets ORDER BY category").fetchall()
             # A budget is in the currency they use most.
-            used = db.execute("SELECT currency FROM transactions GROUP BY currency ORDER BY count(*) DESC").fetchone()
+            used = db.execute(
+                "SELECT currency FROM (SELECT currency FROM transactions UNION ALL SELECT currency FROM alerts) "
+                "GROUP BY currency ORDER BY count(*) DESC"
+            ).fetchone()
         finally:
             db.close()
         if not rows:
@@ -279,7 +373,7 @@ class Money:
                 spent[EVERYTHING] -= e.amount
         return [Budget(row["category"], row["amount"], spent[row["category"]], currency) for row in rows]
 
-    def _first_time(self, what: str) -> bool:
+    def first_time(self, what: str) -> bool:
         db = self._open()
         try:
             with db:
@@ -289,10 +383,10 @@ class Money:
 
     def warnings(self, today: date, category: str = "") -> list[str]:
         """What to tell the user about budgets they're close to or over. Each is only returned once a month."""
-        periods, _ = self.coverage()
-        if not periods:
+        newest = self.newest_day()
+        if not newest:
             return []
-        newest = min(periods[-1][1], today)
+        newest = min(newest, today)
         if (today.year - newest.year) * 12 + today.month - newest.month > 1:
             return []  # an old statement isn't news
         found = []
@@ -300,7 +394,7 @@ class Money:
             if category and b.category != category:
                 continue
             level = "over" if b.spent > b.limit else "close" if b.spent >= CLOSE_TO_BUDGET * b.limit else ""
-            if not level or not self._first_time(f"budget|{b.category}|{newest:%Y-%m}|{level}"):
+            if not level or not self.first_time(f"budget|{b.category}|{newest:%Y-%m}|{level}"):
                 continue
             name = "total" if b.category == EVERYTHING else b.category
             if level == "over":
@@ -316,7 +410,7 @@ class Money:
         return [
             f"I couldn't use {key[0].name}: {problem}."
             for key, problem in self.unusable.items()
-            if key[0].exists() and self._first_time(f"file|{key[0].name}|{key[1]}|{problem}")
+            if key[0].exists() and self.first_time(f"file|{key[0].name}|{key[1]}|{problem}")
         ]
 
     def coverage(self) -> tuple[list[tuple[date, date]], bool]:
@@ -355,6 +449,56 @@ class Money:
                     found.append({"text": alike[-1].text, "amount": -alike[-1].amount, "currency": currency,
                                   "every": every, "last": alike[-1].day, "times": len(alike), "category": alike[-1].category})
         return sorted(found, key=lambda p: -p["amount"])
+
+
+def _not_in_statements(db: sqlite3.Connection) -> list[sqlite3.Row]:
+    """The alerts about payments that no statement has yet.
+
+    A statement is complete, so it replaces the alerts for its days. It may have been downloaded before its last payments
+    were in, so for its last few days each alert is compared with the statement's own payments.
+    """
+    rows = db.execute("SELECT * FROM alerts ORDER BY day, rowid").fetchall()
+    if not rows:
+        return []
+    periods = [(r["account"], r["first_day"], r["last_day"]) for r in db.execute("SELECT * FROM statements")]
+    known = [dict(r, used=False) for r in db.execute("SELECT * FROM transactions")]
+    by_amount = defaultdict(list)
+    for t in known:
+        by_amount[t["amount"]].append(t)
+
+    def same_account(a: str, b: str) -> bool:
+        return not a or not b or a == b
+
+    def take(alert, matches) -> bool:
+        found = next(
+            (t for t in by_amount[alert["amount"]]
+             if not t["used"] and same_account(t["account"], alert["account"]) and matches(t)), None
+        )
+        if found:
+            found["used"] = True
+        return bool(found)
+
+    def days_apart(t, alert) -> int:
+        return abs((date.fromisoformat(t["day"]) - date.fromisoformat(alert["day"])).days)
+
+    # The balance says it's the same payment, even if the bank dates it differently in the two places.
+    left = [a for a in rows if not (a["balance"] != "" and take(a, lambda t: t["balance"] == a["balance"] and days_apart(t, a) <= 5))]
+    # Exact days go first, so a payment dated a day off can't take another one's place.
+    left = [a for a in left if not take(a, lambda t: t["day"] == a["day"])]
+    new = []
+    for alert in left:
+        day = date.fromisoformat(alert["day"])
+        ends = [
+            date.fromisoformat(last)
+            for account, first, last in periods
+            if same_account(account, alert["account"]) and first <= alert["day"] <= last
+        ]
+        if ends and day < max(ends) - timedelta(days=2):
+            continue
+        if ends and take(alert, lambda t: days_apart(t, alert) <= 1):
+            continue
+        new.append(alert)
+    return new
 
 
 def _plain(text: str) -> str:

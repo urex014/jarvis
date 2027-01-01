@@ -207,7 +207,7 @@ class CalendarTest(unittest.TestCase):
     def test_connecting_needs_both_permissions_and_a_desktop_client(self):
         self.token_file.unlink()
         self.google.scope = google_calendar.SCOPES[0]
-        with self.assertRaisesRegex(CalendarError, "tick both"):
+        with self.assertRaisesRegex(CalendarError, "tick them all"):
             self.connect()
         with self.assertRaisesRegex(CalendarError, "Desktop app"):
             self.connect(kind="web")

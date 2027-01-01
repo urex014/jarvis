@@ -192,7 +192,7 @@ DEFINITIONS = [
     {
         "name": "set_budget",
         "description": (
-            "Sets a monthly limit for a category, or changes it. The user is warned when their statements show they're close "
+            "Sets a monthly limit for a category, or changes it. The user is warned when their bank data shows they're close "
             "or over. If they didn't give an amount, ask for one."
         ),
         "input_schema": {
@@ -417,7 +417,7 @@ class Toolbox:
             notes = self._statement_notes()
         except ToolError as e:
             return str(e)
-        newest = self.money.coverage()[0][-1][1]
+        newest = self.money.newest_day()
         lines = []
         last = newest
         for n in range(NOTE_MONTHS):
@@ -640,13 +640,19 @@ class Toolbox:
         """Reads new statements, and says what the figures are based on."""
         problems = self.money.update()
         periods, proved = self.money.coverage()
-        if not periods:
+        recent = self.money.alert_period()
+        if not periods and not recent:
             raise ToolError(
                 f"There are no bank statements to read yet. {' '.join(problems)} Tell the user to put PDF statements from "
                 f"their bank in {self.money.folder}."
             )
-        spoken = " and ".join(f"{a:%Y-%m-%d} to {b:%Y-%m-%d}" for a, b in periods)
-        notes = [f"The statements only cover {spoken}. Mention this if they asked about days outside it."]
+        notes = []
+        if periods:
+            spoken = " and ".join(f"{a:%Y-%m-%d} to {b:%Y-%m-%d}" for a, b in periods)
+            notes.append(f"The statements only cover {spoken}.")
+        if recent:
+            notes.append(f"{recent[0]:%Y-%m-%d} to {recent[1]:%Y-%m-%d} comes from the bank's alert emails, which can miss some charges.")
+        notes.append("Nothing else is known. Mention this if they asked about other days.")
         if not proved:
             notes.append("Some have no running balance, so the figures couldn't be double-checked. Mention this.")
         return notes + [f"{p} Mention this." for p in problems]
@@ -800,22 +806,22 @@ class Toolbox:
             self.changes.append(f"The {category} budget is gone.")
             return self.changes[-1]
         self.money.set_budget(category, limit)
-        periods, _ = self.money.coverage()
-        month = periods[-1][1] if periods else date.today()
+        newest = self.money.newest_day()
+        month = newest or date.today()
         # They hear how they're doing now, so don't warn them about the same thing a moment later.
         self.money.warnings(date.today(), category)
         budget = next(b for b in self.money.budgets(month) if b.category == category)
         self.changes.append(f"The {category} budget is {money(limit, budget.currency)} a month.")
-        if not periods:
+        if not newest:
             return f"{self.changes[-1]} There are no bank statements yet, so tell them to put one in {self.money.folder}."
         return (
             f"{self.changes[-1]}\nIn {month:%B %Y}, up to {month:%Y-%m-%d}: {budget}.\n"
-            "They're warned when a new statement shows they're close or over, not as they spend."
+            "They're warned when a new statement or alert email shows they're close or over."
         )
 
     def _check_budgets(self, month=None) -> str:
         notes = self._statement_notes()
-        day = self.money.coverage()[0][-1][1]
+        day = self.money.newest_day()
         if month:
             day, _ = self._period(f"{str(month)[:7]}-01", f"{str(month)[:7]}-01")
         found = self.money.budgets(day)

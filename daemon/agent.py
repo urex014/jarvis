@@ -16,6 +16,7 @@ import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+import alerts
 from browser import Browser
 from ipc import AGENT_SOCKET, APP_SOCKET, AppConnection
 from money import Money
@@ -43,6 +44,7 @@ SNOOZE_MINUTES = 10
 MISSED_AFTER = timedelta(minutes=2)
 PERMISSION_TIMEOUT = 120  # seconds
 CHECK_STATEMENTS_EVERY = 5  # seconds
+CHECK_ALERTS_EVERY = 120  # seconds
 
 
 class Agent:
@@ -198,13 +200,33 @@ class Agent:
     async def _read_statements(self):
         await asyncio.to_thread(self.money.update)
         added, self.statements_told = self.money.added - self.statements_told, self.money.added
-        problems, warnings = self.money.new_problems(), self.money.warnings(date.today())
-        for text in problems + warnings:
-            self.reminders.add(text, datetime.now(), state="due")
-        if added and not problems + warnings:
+        if not self._tell(self.money.new_problems()) and added:
             newest = self.money.coverage()[0][-1][1]
             self.news.append(f"Got your bank statement. I'm up to date until {newest.day} {newest:%B}.")
-        self.news += problems + [f"Heads up from your bank statement. {text}" for text in warnings]
+
+    async def watch_alerts(self):
+        """Reads the bank's alert emails, if Gmail is connected."""
+        while True:
+            try:
+                if alerts.is_connected():
+                    self._tell(await asyncio.to_thread(self.money.read_alerts, date.today()))
+            except alerts.GmailExpired as e:
+                # Each sign-in can only expire once.
+                if self.money.first_time(f"gmail|{alerts.TOKEN_FILE.stat().st_mtime_ns}"):
+                    self._tell([f"I can't see your bank alerts anymore. {e}"])
+            except alerts.AlertError as e:
+                logger.warning("%s", e)
+            except Exception:
+                logger.exception("Couldn't check the bank's alerts")
+            await asyncio.sleep(CHECK_ALERTS_EVERY)
+
+    def _tell(self, problems: list[str]) -> bool:
+        """Says what went wrong and which budgets need attention, and keeps it in the notch. Returns whether it did."""
+        warnings = self.money.warnings(date.today())
+        for text in problems + warnings:
+            self.reminders.add(text, datetime.now(), state="due")
+        self.news += problems + [f"Heads up from your bank. {text}" for text in warnings]
+        return bool(problems + warnings)
 
     def _show_due(self):
         """Keeps the notch's list of due reminders up to date."""
@@ -296,7 +318,8 @@ async def main():
     agent = Agent(AppConnection(APP_SOCKET), Reminders(), browser)
     agent.money.make_folder()
     server = await serve(agent)
-    watchers = [asyncio.create_task(agent.watch_reminders()), asyncio.create_task(agent.watch_statements())]
+    watchers = [asyncio.create_task(agent.watch_reminders()), asyncio.create_task(agent.watch_statements()),
+                asyncio.create_task(agent.watch_alerts())]
     logger.info("Ready.")
     await done.wait()
     for watcher in watchers:

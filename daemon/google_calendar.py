@@ -3,21 +3,15 @@
 Run this file to connect an account. See "Connect Google Calendar" in the README.
 """
 
-import json
-import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, time
-from pathlib import Path
 from urllib.parse import quote
 
 import requests
-from google.auth.exceptions import GoogleAuthError, RefreshError
-from google.auth.transport.requests import Request
-from google.oauth2.credentials import Credentials
 
-CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "gideon"
-CLIENT_FILE = CONFIG / "google_client.json"
+from google_account import CLIENT_FILE, CONFIG, GoogleAccount
+
 TOKEN_FILE = CONFIG / "google_token.json"
 SCOPES = [
     "https://www.googleapis.com/auth/calendar.events.readonly",
@@ -38,7 +32,7 @@ def events(first: date, last: date) -> list[dict]:
 
     Times are local. The end of an all-day event is its last day.
     """
-    token = _access_token()
+    token = _account().access_token()
     window = {
         "timeMin": datetime.combine(first, time.min).astimezone().isoformat(),
         "timeMax": datetime.combine(last, time.max).astimezone().isoformat(),
@@ -92,7 +86,7 @@ def _get_all(token: str, path: str, query: dict) -> list[dict]:
                 timeout=TIMEOUT,
             )
             if reply.status_code == 401:
-                raise CalendarError("Google Calendar needs connecting again. Run scripts/connect_calendar.sh.")
+                raise _account().needs_connecting()
             if reply.status_code == 403 and "accessNotConfigured" in reply.text:
                 raise CalendarError("The Google Calendar API isn't turned on in your Google Cloud project.")
             if not reply.ok:
@@ -103,67 +97,17 @@ def _get_all(token: str, path: str, query: dict) -> list[dict]:
             if not page:
                 return items
     except requests.RequestException as e:
-        raise CalendarError("Google Calendar can't be reached right now.") from e
+        raise _account().unreachable() from e
 
 
-def _access_token() -> str:
-    try:
-        credentials = Credentials.from_authorized_user_file(TOKEN_FILE)
-    except FileNotFoundError as e:
-        raise CalendarError("Google Calendar isn't connected yet. Run scripts/connect_calendar.sh.") from e
-    except ValueError as e:
-        raise CalendarError("Google Calendar needs connecting again. Run scripts/connect_calendar.sh.") from e
-    if not credentials.valid:
-        try:
-            credentials.refresh(Request())
-        except RefreshError as e:
-            if e.retryable:
-                raise CalendarError("Google Calendar can't be reached right now.") from e
-            raise CalendarError("Google Calendar needs connecting again. Run scripts/connect_calendar.sh.") from e
-        except GoogleAuthError as e:
-            raise CalendarError("Google Calendar can't be reached right now.") from e
-        _save(credentials)
-    return credentials.token
-
-
-def _save(credentials: Credentials):
-    CONFIG.mkdir(parents=True, exist_ok=True, mode=0o700)
-    new = TOKEN_FILE.with_suffix(".new")
-    new.unlink(missing_ok=True)
-    with open(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as file:
-        file.write(credentials.to_json())
-    new.replace(TOKEN_FILE)
+def _account() -> GoogleAccount:
+    return GoogleAccount(
+        "Google Calendar", "scripts/connect_calendar.sh", SCOPES, CLIENT_FILE, TOKEN_FILE, CalendarError
+    )
 
 
 def connect(**options):
-    """Opens Google's sign-in page in the browser and keeps the access it gives."""
-    from google_auth_oauthlib.flow import InstalledAppFlow
-
-    try:
-        kind = next(iter(json.loads(CLIENT_FILE.read_text())), None)
-    except FileNotFoundError:
-        raise CalendarError(f"Save your Google client file as {CLIENT_FILE} first. The README explains how.") from None
-    except (ValueError, TypeError):
-        kind = None
-    if kind != "installed":
-        raise CalendarError(f"{CLIENT_FILE} isn't a client file for a desktop app. Create one of the type Desktop app.")
-
-    # Google lets people untick permissions, which the library would otherwise report as a crash.
-    os.environ["OAUTHLIB_RELAX_TOKEN_SCOPE"] = "1"
-    flow = InstalledAppFlow.from_client_secrets_file(CLIENT_FILE, SCOPES)
-    credentials = flow.run_local_server(
-        host="127.0.0.1",
-        port=0,
-        authorization_prompt_message="Sign in with Google in your browser. If it didn't open, visit:\n{url}",
-        success_message="Gideon is connected. You can close this tab.",
-        timeout_seconds=300,
-        prompt="consent",  # without this, Google leaves out the lasting token when connecting again
-        **options,
-    )
-    missing = set(SCOPES) - set(credentials.granted_scopes or SCOPES)
-    if missing:
-        raise CalendarError("Gideon needs both permissions on Google's page. Run this again and tick both.")
-    _save(credentials)
+    _account().connect(**options)
 
 
 def main():
