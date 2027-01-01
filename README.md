@@ -145,6 +145,14 @@ To start Gideon with Hyprland, add this to `hyprland.conf` with your own path:
 exec-once = ~/projects/gideon/scripts/start_all.sh
 ```
 
+Super+G wakes Gideon. On Hyprland, `start_all.sh` sets it up if that shortcut is free, until you reload Hyprland's config. To keep it for good, or to use another key, add this with your own path:
+
+```
+bind = SUPER, G, exec, ~/projects/gideon/scripts/wake.sh
+```
+
+On other desktops, make a shortcut for `scripts/wake.sh` in the keyboard settings.
+
 To run the two daemons as systemd services instead, with the project in `~/projects/gideon`:
 
 ```bash
@@ -165,8 +173,11 @@ For development, `npm run tauri dev` runs the notch with live reload. Start the 
 Gideon is casual and sarcastic. To change how he talks, edit `SYSTEM` in `daemon/models.py`.
 
 - **By voice:** say "Gideon", then ask. The notch opens and shows what it hears.
+- **By shortcut:** press Super+G and talk. Press it again to send him away.
 - **By typing:** click the notch, type and press Enter.
 - **To stop:** press Stop or Escape, or say "Gideon stop".
+
+While the notch is small, Gideon's eyes follow your cursor. This works on Hyprland and X11, because other Wayland desktops don't tell apps where the cursor is.
 
 The notch closes 4 seconds after it finishes, unless your pointer is over it or you're typing.
 

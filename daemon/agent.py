@@ -90,7 +90,7 @@ class Agent:
         messages = [*self.history, {"role": "user", "content": prompt}]
 
         try:
-            reply, offline = await self._ask_models(messages)
+            reply, offline, done = await self._ask_models(messages)
         except ModelError as e:
             logger.error("%s", e)
             self._fail(str(e))
@@ -102,19 +102,20 @@ class Agent:
 
         self.history = [*messages, {"role": "assistant", "content": reply}][-2 * MAX_TURNS:]
         self.last_used = time.monotonic()
-        self.app.send_event("agent_response", {"response": reply, "offline": offline})
+        self.app.send_event("agent_response", {"response": reply, "offline": offline, "done": done})
         await self._speak(reply)
 
-    async def _ask_models(self, messages: list[dict]) -> tuple[str, bool]:
+    async def _ask_models(self, messages: list[dict]) -> tuple[str, bool, bool]:
+        """The reply, whether the offline model wrote it, and whether anything was done."""
         request = messages[-1]["content"]
         visit = self.browser.visit(request, self._ask_permission) if self.browser else None
         tools = Toolbox(self.reminders, request, visit, self._status)
         try:
-            return await self._stream(ask_online(messages, tools)), False
+            return await self._stream(ask_online(messages, tools)), False, bool(tools.changes)
         except (Unreachable, ModelError) as e:
             if tools.changes:
                 # It failed after doing the job. Asking the other model would do it twice.
-                return tools.summary(), False
+                return tools.summary(), False, True
             if isinstance(e, ModelError):
                 raise
             online_problem = str(e)
@@ -122,10 +123,10 @@ class Agent:
 
         self._status("Thinking offline")
         try:
-            return await self._stream(ask_offline(messages, tools)), True
+            return await self._stream(ask_offline(messages, tools)), True, bool(tools.changes)
         except Unreachable as e:
             if tools.changes:
-                return tools.summary(), True
+                return tools.summary(), True, True
             logger.error("Offline model unavailable: %s", e)
             if "API key" in online_problem:
                 raise ModelError("I need a brain first. Add an Anthropic API key to ~/.config/gideon/env.") from e

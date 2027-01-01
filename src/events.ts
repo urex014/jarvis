@@ -1,12 +1,14 @@
 /** Events the daemons send through the app socket. */
 export type GideonEvent =
   | { event: "wake_word" }
+  /** The keyboard shortcut. `App` decides what it does. */
+  | { event: "shortcut" }
   | { event: "stt_state"; state: "listening" | "idle" }
   | { event: "stt_partial" | "stt_final"; text: string }
   | { event: "command_handoff"; prompt: string }
   | { event: "agent_status"; status: string; is_busy: boolean; error?: boolean; prompt?: string }
   | { event: "agent_delta"; accumulated: string }
-  | { event: "agent_response"; response: string; offline: boolean }
+  | { event: "agent_response"; response: string; offline: boolean; done: boolean }
   | { event: "tts_state"; state: "speaking" | "finished" }
   | { event: "reminders"; due: Reminder[] }
   /** Something the agent may only do if the person agrees. An empty question means it's settled. */
@@ -46,6 +48,8 @@ export interface NotchState {
   error: string;
   /** The local model answered because the online one couldn't be reached. */
   offline: boolean;
+  /** Something was done for the reply, such as setting a reminder. */
+  done: boolean;
   /** Reminders that are due and haven't been dealt with. */
   due: Reminder[];
   /** What the agent is waiting for an answer to. */
@@ -60,6 +64,7 @@ export const initialState: NotchState = {
   reply: "",
   error: "",
   offline: false,
+  done: false,
   due: [],
   permission: null,
 };
@@ -93,7 +98,7 @@ export function reduce(state: NotchState, action: GideonEvent | UserAction): Not
     case "agent_delta":
       return { ...state, reply: action.accumulated };
     case "agent_response":
-      return { ...state, phase: "idle", status: "", reply: action.response, offline: action.offline };
+      return { ...state, phase: "idle", status: "", reply: action.response, offline: action.offline, done: action.done };
     case "permission":
       if (!action.question) return { ...state, permission: null };
       return { ...state, open: true, phase: "thinking", permission: { id: action.id, question: action.question } };

@@ -49,5 +49,8 @@ else
     echo "Wake Word Daemon is already active."
 fi
 
+# 4. Super+G on Hyprland
+bash "${PROJECT_DIR}/scripts/wake.sh" --bind || true
+
 echo "Gideon's up."
 echo "Say 'Gideon' or 'Hey Gideon' or click the notch."

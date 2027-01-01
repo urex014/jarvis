@@ -1,8 +1,9 @@
 import { FormEvent, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { GideonEvent, initialState, Phase, reduce } from "./events";
-import Mascot from "./Mascot";
+import { GideonEvent, initialState, NotchState, Phase, reduce } from "./events";
+import { useGesture } from "./gestures";
+import Mascot, { Mood } from "./Mascot";
 import "./App.css";
 
 /** Keep in step with `CLOSED` in `src-tauri/src/notch.rs`. */
@@ -15,6 +16,13 @@ const CLOSING_MS = 260;
 const BOUNCE = 24;
 const CLOSE_AFTER_MS = 4000;
 const CLOSE_AFTER_ERROR_MS = 10000;
+const BORED_AFTER_MS = 12000;
+/** He loses interest in a cursor that stays still. */
+const LOOK_AWAY_AFTER_MS = 4000;
+/** He is tiny while he looks around, so smaller steps would only cost power. */
+const LOOK_STEPS = 6;
+/** His eyes in the closed notch, from its top centre. */
+const EYES = { x: -63, y: 19 };
 
 const GREETINGS = ["What now?", "Oh good, you again.", "Go on, impress me.", "You rang?", "What did we forget this time?"];
 
@@ -34,20 +42,31 @@ export default function App() {
   const areaHeight = useRef(CLOSED.height);
   const inputRef = useRef<HTMLInputElement>(null);
   const clicked = useRef(false);
+  const shortcut = useRef(() => {});
   const panelRef = useRef<HTMLDivElement>(null);
-  const { open, phase, prompt, status, reply, error, offline, due, permission } = state;
+  const { open, phase, prompt, status, reply, error, offline, done, due, permission } = state;
 
-  const mood = error ? "worried" : phase;
+  const [bored, setBored] = useState(false);
+  const waiting = permission || (phase === "idle" && !prompt && !error);
+  const mood = bored ? "bored" : moodFor(state);
+  const cursor = useCursor();
+  const look = open ? null : cursor;
+  const gesture = useGesture({ mood, open, done, watching: look !== null });
 
   const call = (command: string, args?: Record<string, unknown>) =>
     invoke(command, args).catch((e) => dispatch({ event: "failed", message: String(e) }));
 
   useEffect(() => {
-    const unlisten = listen<GideonEvent>("gideon-event", (e) => dispatch(e.payload));
+    const unlisten = listen<GideonEvent>("gideon-event", (e) => {
+      if (e.payload.event === "shortcut") shortcut.current();
+      else dispatch(e.payload);
+    });
+    const unlistenHover = listen<boolean>("hover", (e) => setHovered(e.payload));
     // If the agent isn't running yet, it sends the reminders when it starts.
     unlisten.then(() => invoke("app_started")).catch(() => {});
     return () => {
       unlisten.then((stop) => stop());
+      unlistenHover.then((stop) => stop());
     };
   }, []);
 
@@ -78,6 +97,14 @@ export default function App() {
     if (open && clicked.current) inputRef.current?.focus();
     clicked.current = false;
   }, [open]);
+
+  // He gets bored when it's their turn and nothing happens.
+  useEffect(() => {
+    setBored(false);
+    if (!open || !waiting || draft) return;
+    const timer = setTimeout(() => setBored(true), BORED_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [open, !waiting, draft, due.length, permission]);
 
   // Close once there's nothing left to do, unless someone is reading or typing.
   useEffect(() => {
@@ -128,6 +155,15 @@ export default function App() {
     call("answer_permission", { id, allowed });
   };
 
+  // Wakes him, or sends him away while he's listening. It never interrupts what he's doing.
+  shortcut.current = () => {
+    if (phase === "listening") {
+      stop();
+      dispatch({ event: "close" });
+    } else if (phase === "idle" && !permission) toggleMic();
+    else dispatch({ event: "open" });
+  };
+
   const toggleMic = () => {
     if (phase === "listening") {
       dispatch({ event: "stt_state", state: "idle" });
@@ -140,14 +176,13 @@ export default function App() {
 
   return (
     <main
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
       style={{
         width: open ? OPEN_WIDTH : CLOSED.width,
         height: open ? CLOSED.height + panelHeight : CLOSED.height,
       }}
       data-open={open}
-      className="notch relative mx-auto overflow-hidden bg-black text-neutral-100"
+      // Clip rather than hide, because focusing the text box would scroll a hidden overflow.
+      className="notch relative mx-auto overflow-clip bg-black text-neutral-100"
     >
       <button
         type="button"
@@ -227,9 +262,38 @@ export default function App() {
       </div>
 
       {/* One mascot for both sizes, so he moves between them. */}
-      <Mascot mood={mood} className="notch-mascot pointer-events-none absolute left-0 top-0 h-24" />
+      <Mascot mood={mood} gesture={gesture} look={look} className="notch-mascot pointer-events-none absolute left-0 top-0 h-24" />
     </main>
   );
+}
+
+/** Which way the cursor is from his eyes, or null once it has been still for a while. */
+function useCursor(): [number, number] | null {
+  const [direction, setDirection] = useState<[number, number] | null>(null);
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const unlisten = listen<[number, number]>("cursor", ({ payload: [x, y] }) => {
+      const [dx, dy] = [x - EYES.x, y - EYES.y];
+      const reach = Math.max(Math.hypot(dx, dy), 80);
+      const next = [dx, dy].map((d) => Math.round((d / reach) * LOOK_STEPS) / LOOK_STEPS) as [number, number];
+      setDirection((now) => (now && now[0] === next[0] && now[1] === next[1] ? now : next));
+      clearTimeout(timer);
+      timer = setTimeout(() => setDirection(null), LOOK_AWAY_AFTER_MS);
+    });
+    return () => {
+      clearTimeout(timer);
+      unlisten.then((stop) => stop());
+    };
+  }, []);
+
+  return direction;
+}
+
+function moodFor({ error, permission, phase, prompt, due }: NotchState): Mood {
+  if (error) return "worried";
+  if (permission) return "asking";
+  return phase === "idle" && !prompt && due.length ? "reminding" : phase;
 }
 
 const reminderCount = (n: number) => (n === 1 ? "1 reminder" : `${n} reminders`);
