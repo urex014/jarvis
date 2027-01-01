@@ -6,7 +6,6 @@ Emits IPC events to Tauri via Unix domain socket and triggers /voice routing.
 """
 
 import os
-import json
 import time
 import queue
 import signal
@@ -16,6 +15,7 @@ import subprocess
 from pathlib import Path
 
 from ipc import APP_SOCKET, AppConnection
+from wake_word import SAMPLE_RATE, WakeWord
 
 # Configure logging
 logging.basicConfig(
@@ -28,6 +28,8 @@ logger = logging.getLogger("GideonWakeDaemon")
 DEFAULT_MODEL_DIR = os.path.expanduser("~/.cache/vosk/vosk-model-small-en-us-0.15")
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_VOICE_SCRIPT = str(PROJECT_ROOT / "scripts" / "voice_route.sh")
+
+COOLDOWN_SECONDS = 2.0
 
 audio_queue = queue.Queue()
 running = True
@@ -68,7 +70,7 @@ def audio_callback(indata, frames, time_info, status):
     audio_queue.put(bytes(indata))
 
 def run_daemon(model_path: str, socket_path: str, voice_script: str, device=None):
-    from vosk import Model, KaldiRecognizer, SetLogLevel
+    from vosk import Model, SetLogLevel
     import sounddevice as sd
 
     SetLogLevel(-1) # Quiet Vosk internal logging
@@ -80,23 +82,14 @@ def run_daemon(model_path: str, socket_path: str, voice_script: str, device=None
     else:
         model = Model(model_path)
 
-    # Constrain grammar to wake words + stop directives + unk (avoiding single-phoneme ambiguities like halt)
-    grammar = '["gideon", "hey gideon", "stop", "cancel", "quiet", "shut up", "gideon stop", "[unk]"]'
-    samplerate = 16000
-    recognizer = KaldiRecognizer(model, samplerate, grammar)
-    recognizer.SetWords(False)
-
-    logger.info("Wake & stop grammar loaded: 'gideon', 'hey gideon', 'stop', 'cancel', 'quiet', 'shut up', 'gideon stop'.")
-    logger.info("Opening audio input stream at %d Hz...", samplerate)
-
+    wake_word = WakeWord(model)
     app = AppConnection(socket_path)
-    cooldown_seconds = 2.0
     last_trigger_time = 0.0
 
     try:
         with sd.RawInputStream(
-            samplerate=samplerate,
-            blocksize=4000,
+            samplerate=SAMPLE_RATE,
+            blocksize=SAMPLE_RATE // 4,
             device=device,
             dtype="int16",
             channels=1,
@@ -109,42 +102,16 @@ def run_daemon(model_path: str, socket_path: str, voice_script: str, device=None
                 except queue.Empty:
                     continue
 
-                if recognizer.AcceptWaveform(data):
-                    res = json.loads(recognizer.Result())
-                    text = res.get("text", "").strip().lower()
-                    if text in ("stop", "cancel", "quiet", "shut up", "gideon stop"):
-                        logger.info(">>> STOP DIRECTIVE DETECTED (FULL UTTERANCE): '%s' <<<", text)
-                        subprocess.run(["bash", str(PROJECT_ROOT / "scripts" / "emergency_stop.sh")])
-                        recognizer.Reset()
-                    elif text in ("gideon", "hey gideon"):
-                        now = time.time()
-                        if now - last_trigger_time > cooldown_seconds:
-                            last_trigger_time = now
-                            logger.info(">>> WAKE PHRASE DETECTED: '%s' <<<", text)
-                            trigger_voice_routing(voice_script)
-                            play_wake_ack()
-                            app.send_event("wake_word", {"phrase": text})
-                        else:
-                            logger.debug("Wake phrase '%s' ignored due to cooldown.", text)
-                else:
-                    # Check partial result only for clear, multi-word or unambiguous phrases
-                    # NEVER trigger on 1-syllable partial tokens (like 'stop' which triggers on 's' in 'systems')
-                    if not os.path.exists("/tmp/gideon_is_speaking"):
-                        partial = json.loads(recognizer.PartialResult())
-                        partial_text = partial.get("partial", "").strip().lower()
-                        if partial_text in ("shut up", "gideon stop"):
-                            logger.info(">>> STOP DIRECTIVE DETECTED (PARTIAL): '%s' <<<", partial_text)
-                            recognizer.Reset()
-                            subprocess.run(["bash", str(PROJECT_ROOT / "scripts" / "emergency_stop.sh")])
-                        elif partial_text in ("gideon", "hey gideon"):
-                            now = time.time()
-                            if now - last_trigger_time > cooldown_seconds:
-                                last_trigger_time = now
-                                logger.info(">>> WAKE PHRASE DETECTED (PARTIAL): '%s' <<<", partial_text)
-                                recognizer.Reset()
-                                trigger_voice_routing(voice_script)
-                                play_wake_ack()
-                                app.send_event("wake_word", {"phrase": partial_text})
+                event = wake_word.feed(data, speaking=os.path.exists("/tmp/gideon_is_speaking"))
+                if event == "stop":
+                    logger.info("Heard a stop word.")
+                    subprocess.run(["bash", str(PROJECT_ROOT / "scripts" / "emergency_stop.sh")])
+                elif event == "wake" and time.time() - last_trigger_time > COOLDOWN_SECONDS:
+                    last_trigger_time = time.time()
+                    logger.info("Heard the wake word.")
+                    trigger_voice_routing(voice_script)
+                    play_wake_ack()
+                    app.send_event("wake_word")
 
     except Exception as e:
         logger.error("Audio stream failure: %s", e)

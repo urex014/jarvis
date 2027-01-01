@@ -17,6 +17,7 @@ import subprocess
 from pathlib import Path
 
 from ipc import AGENT_SOCKET, APP_SOCKET, AppConnection
+from wake_word import STOPS
 
 logging.basicConfig(
     level=logging.INFO,
@@ -71,8 +72,8 @@ def run_vosk_fifo_stream(model_path: str, fifo_path: str, ipc: AppConnection):
         if not final_text:
             return False
 
-        # Immediate stop directive check on full utterance
-        if re.search(r'\b(stop|cancel|quiet|shut up)\b', final_text, re.IGNORECASE):
+        # Only when it's all they said, so "cancel the dentist reminder" still reaches the agent.
+        if re.sub(r"^(hey )?gideon ", "", final_text.lower()) in STOPS:
             logger.info(">>> STOP DIRECTIVE DETECTED VIA STT: '%s' <<<", final_text)
             subprocess.run(["bash", str(PROJECT_ROOT / "scripts" / "emergency_stop.sh")])
             subprocess.Popen(["bash", str(PROJECT_ROOT / "scripts" / "voice_route.sh"), "stop"])

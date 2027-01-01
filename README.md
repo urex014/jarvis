@@ -172,7 +172,7 @@ For development, `npm run tauri dev` runs the notch with live reload. Start the 
 
 Gideon is casual and sarcastic. To change how he talks, edit `SYSTEM` in `daemon/models.py`.
 
-- **By voice:** say "Gideon", then ask. The notch opens and shows what it hears.
+- **By voice:** say "Gideon" or "Hey Gideon", then ask. The notch opens and shows what it hears. If he misses "Gideon", "Hey Gideon" is easier for him to catch.
 - **By shortcut:** press Super+G and talk. Press it again to send him away.
 - **By typing:** click the notch, type and press Enter.
 - **To stop:** press Stop or Escape, or say "Gideon stop".
