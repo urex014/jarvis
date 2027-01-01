@@ -5,11 +5,13 @@ proves the reading: if a line doesn't add up, the whole file is refused, because
 """
 
 import logging
+import math
 import re
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from itertools import groupby
 from pathlib import Path
 
 import pdfplumber
@@ -34,7 +36,7 @@ PART_OF_A_DATE = re.compile(r"^[\d:/\-.,]+(st|nd|rd|th|am|pm|T[\d:.]+Z?)?$|^(am|
 
 MONEY = re.compile(
     r"^(?P<open>\(?)(?P<sign>[-+−–]?)[^\w\s.,()+−–-]{0,3}(?:[A-Z]{3}|N)?(?P<sign2>[-+−–]?)"
-    r"(?P<number>\d[\d,]*\.\d{2}|\d[\d.]*,\d{2})(?P<close>\)?)(?P<after>-?)(?P<side>cr|dr|od)?\.?$",
+    r"(?P<number>\d[\d,]*\.\d{2}|\.\d{2}|\d[\d.]*,\d{2})(?P<close>\)?)(?P<after>-?)(?P<side>cr|dr|od)?\.?$",
     re.IGNORECASE,
 )
 HEADINGS = [
@@ -78,8 +80,9 @@ class Statement:
 @dataclass
 class Column:
     kind: str
-    left: float
+    left: float  # of the heading
     right: float
+    start: float = -math.inf  # where what's below it can start
 
 
 @dataclass
@@ -154,7 +157,19 @@ def _lines(page) -> list[list[dict]]:
             lines[-1].append(word)
         else:
             lines.append([word])
-    return [sorted(line, key=lambda w: w["x0"]) for line in lines]
+    rules = _rules(page)
+    for line in lines:
+        line.sort(key=lambda w: w["x0"])
+        line[0]["row"] = sum(y < (line[0]["top"] + line[0]["bottom"]) / 2 for y in rules)
+    return lines
+
+
+def _rules(page) -> list[float]:
+    """How far down the page each line across a table is. They are often drawn one cell at a time."""
+    lengths: Counter = Counter()
+    for edge in page.horizontal_edges:
+        lengths[round(edge["top"])] += edge["x1"] - edge["x0"]
+    return [y for y, length in lengths.items() if length > page.width / 2]
 
 
 def _columns(lines: list[list[dict]]) -> list[Column] | None:
@@ -197,7 +212,8 @@ def _rows(pages: list[list[list[dict]]], by_edges: bool) -> list[Row]:
         while i < len(lines):
             if size := _heading_size(lines, i):
                 columns = _columns(lines[i:i + size])
-                found.append({"ends": True, "bottom": lines[i + size - 1][0]["bottom"]})
+                _find_starts(columns, lines[i + size:])
+                found.append({"ends": True, "row": lines[i][0]["row"], "bottom": lines[i + size - 1][0]["bottom"]})
                 i += size
                 continue
             line = lines[i]
@@ -209,7 +225,7 @@ def _rows(pages: list[list[list[dict]]], by_edges: bool) -> list[Row]:
             amount = next((money[k] for k in ("debit", "credit", "amount") if k in money and money[k][0]), None)
             dated = bool(_find_date(" ".join(dates)))
             top, bottom = line[0]["top"], line[0]["bottom"]
-            entry = {"top": top, "bottom": bottom, "dates": dates, "words": words, "amount": amount,
+            entry = {"row": line[0]["row"], "top": top, "bottom": bottom, "dates": dates, "words": words, "amount": amount,
                      "balance": money["balance"][0] if "balance" in money else None, "ends": False, "opening": None}
             if OPENING.search(text) and money and not (dated and amount and "balance" in money):
                 entry["ends"], entry["opening"] = True, money.get("balance", next(iter(money.values())))[0]
@@ -233,6 +249,21 @@ def _rows(pages: list[list[list[dict]]], by_edges: bool) -> list[Row]:
     return rows
 
 
+def _find_starts(columns: list[Column], lines: list[list[dict]]):
+    """Headings can be centred over text that isn't, so look for the widest empty strip between two columns."""
+    words = [(w["x0"], w["x1"]) for line in lines for w in line]
+    for before, column in zip(columns, columns[1:]):
+        places = range(int(before.right) + 1, int(column.left) + 1)
+        if not places:
+            column.start = column.left - 3
+            continue
+        crossed = [sum(a < x < b for a, b in words) for x in places]
+        least = min(crossed)
+        strips = [list(strip) for clear, strip in groupby(places, lambda x: crossed[x - places[0]] == least) if clear]
+        widest = max(strips, key=len)
+        column.start = widest[len(widest) // 2]
+
+
 def _groups(lines: list[dict]) -> Iterator[list[dict]]:
     """The lines of each transaction. Between two transactions, the widest gap is where one stops."""
     marks = [i for i, line in enumerate(lines) if line["ends"] or line["amount"]]
@@ -248,13 +279,15 @@ def _groups(lines: list[dict]) -> Iterator[list[dict]]:
         stop = next((i for i in range(mark + 1, after) if _gap(lines, i) > WIDE), after)
         if stop == after < len(lines) and not lines[after]["ends"]:
             # When the gaps are the same, text goes with the transaction above it.
-            stop = max(range(mark + 1, after + 1), key=lambda i: (round(_gap(lines, i), 1), i))
+            stop = max(range(mark + 1, after + 1), key=lambda i: (round(_gap(lines, i), 2), i))
         yield lines[start:stop]
         start = stop
 
 
 def _gap(lines: list[dict], i: int) -> float:
-    """The space above a line, in line heights."""
+    """The space above a line, in line heights. A rule across the table always separates."""
+    if lines[i]["row"] != lines[i - 1]["row"]:
+        return math.inf
     return (lines[i]["top"] - lines[i - 1]["bottom"]) / (lines[i]["bottom"] - lines[i]["top"])
 
 
@@ -264,7 +297,10 @@ def _heading_size(lines: list[list[dict]], i: int) -> int:
     # Headings over two lines can match by their first line alone.
     if size and i + size < len(lines) and not _has_data(lines[i + size]) and _close(lines[i:i + size + 1]):
         below = " ".join(w["text"] for w in lines[i + size])
-        if _columns(lines[i:i + size + 1]) and not _find_date(below) and not OPENING.search(below):
+        # Long text in one column with no rule above it is already the first transaction.
+        under = [c for c in _columns(lines[i:i + size]) if any(w["x0"] < c.right and w["x1"] > c.left for w in lines[i + size])]
+        is_text = lines[i + size][0]["row"] != lines[i][0]["row"] or (len(under) < 2 and len(lines[i + size]) > 2)
+        if not is_text and _columns(lines[i:i + size + 1]) and not _find_date(below) and not OPENING.search(below):
             size += 1
     return size
 
@@ -300,18 +336,17 @@ def _split(
                 column = min(money_columns, key=lambda c: _distance(word, c))
                 fits = _distance(word, column) < 12
             else:
-                column = next((c for c in reversed(columns) if c.left - 3 <= word["x0"]), columns[0])
+                column = next(c for c in reversed(columns) if c.start <= word["x0"] or c is columns[0])
                 fits = column in money_columns
             if fits and column.kind not in money:
                 money[column.kind] = _amount(found, column.kind)
                 continue
-        before = [c for c in columns if c.left - (25 if "date" in c.kind else 3) <= word["x0"]]
-        column = before[-1] if before else columns[0]
+        column = next(c for c in reversed(columns) if c.start <= word["x0"] or c is columns[0])
         month = re.fullmatch(MONTH + r"[.,]?", text, re.I)
         if "date" in column.kind and (PART_OF_A_DATE.match(text) or month or _find_date(text)):
             if column.kind == "date":
                 dates.append(text)
-        elif column.kind != "ignored":
+        elif column.kind not in ("ignored", "value_date"):
             words.append(text)
     return dates, money, words
 
@@ -436,6 +471,8 @@ def _check(
 def _currency(everything: str) -> str:
     if named := re.search(r"currency\W{0,3}([A-Z]{3})\b", everything, re.I):
         return named[1].upper()
+    if re.search(r"currency\W{0,3}(nigerian )?naira\b", everything, re.I):
+        return "NGN"
     found = Counter(CURRENCIES[c] for c in everything if c in CURRENCIES) or Counter(CODES.findall(everything))
     if not found and re.search(r"\bnaira\b", everything, re.I):
         return "NGN"

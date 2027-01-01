@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 import google_calendar
 from browser import BrowserError, Visit
-from money import CATEGORIES, OWN_TRANSFERS, Entry, Money, hide_numbers, money, payee
+from money import CATEGORIES, EVERYTHING, OWN_TRANSFERS, Entry, Money, hide_numbers, money, payee
 from reminders import REPEATS, Reminders, describe, next_time
 
 MAX_TEXT = 300
@@ -189,8 +189,31 @@ DEFINITIONS = [
             "required": ["text", "category"],
         },
     },
+    {
+        "name": "set_budget",
+        "description": (
+            "Sets a monthly limit for a category, or changes it. The user is warned when their statements show they're close "
+            "or over. If they didn't give an amount, ask for one."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "category": {"type": "string", "enum": [EVERYTHING, *(c for c in CATEGORIES if c not in ("income", OWN_TRANSFERS))]},
+                "amount": {"type": "number", "description": "A month, such as 50000 for 50k. 0 removes the budget"},
+            },
+            "required": ["category", "amount"],
+        },
+    },
+    {
+        "name": "check_budgets",
+        "description": "Shows every budget, what was spent and what's left.",
+        "input_schema": {
+            "type": "object",
+            "properties": {"month": {"type": "string", "description": "YYYY-MM. The newest month if left out"}},
+        },
+    },
 ]
-MONEY_TOOLS = ("add_up_money", "list_transactions", "list_regular_payments", "set_money_category")
+MONEY_TOOLS = ("set_budget", "check_budgets", "add_up_money", "list_transactions", "list_regular_payments", "set_money_category")
 
 
 ABOUT_REMINDERS = re.compile(r"\b(remind|cancel|delet|remov)", re.IGNORECASE)
@@ -227,17 +250,22 @@ SAYS_DONE = re.compile(
 # Only their own past spending, because "what does a fridge cost?" doesn't need a statement.
 ABOUT_MONEY = re.compile(
     r"\b(did|have|do|am) i (even |really |actually )?(spen[dt]|spending|pa(y|id|ying)|earn|receive|get paid|got)|"
-    r"\bmy (\w+ ){0,2}(spending|expenses?|statements?|income|salary|subscriptions?|transactions?|bank|payments?)\b",
+    r"\bmy (\w+ ){0,2}(spending|expenses?|statements?|income|salary|subscriptions?|transactions?|bank|payments?|budgets?)\b",
     re.IGNORECASE,
 )
 MAY_NEED_MONEY = re.compile(
     r"\b(spen[dt]|spending|expenses?|statements?|income|earn(ed)?|salary|subscriptions?|transactions?|bank|payments?|paid|paying|"
-    r"bills?|money|cost|how much)\b",
+    r"bills?|money|cost|how much|budgets?|limit|under|over)\b",
     re.IGNORECASE,
 )
 FIGURE = re.compile(
     r"(?:[₦£€$₹₵]|\b(?:NGN|GBP|EUR|USD|INR|GHS|KES|ZAR|CAD|AUD)) ?(\d[\d,]*(?:\.\d+)?) ?(k|m|thousand|million|billion)?\b"
     r"|\b(\d[\d,]*(?:\.\d+)?) ?(k|m|thousand|million|billion)? (?:naira|pounds|dollars|euros|cedis|rupees)\b",
+    re.IGNORECASE,
+)
+ABOUT_BUDGETS = re.compile(r"\b(budgets?|keep me under|spending limit|limit (me|my))\b", re.IGNORECASE)
+CLAIMS_A_BUDGET = re.compile(
+    r"\b(set|saved|locked|capped|added|changed|raised|lowered|removed|got it|(i[’']ll|i will) (\w+ )?(warn|nag|tell|let|yell|shout|keep))\b",
     re.IGNORECASE,
 )
 ADMITS_IT_CANNOT = re.compile(r"\b(can't|can’t|cannot|couldn't|couldn’t|unable)\b", re.IGNORECASE)
@@ -326,6 +354,8 @@ class Toolbox:
             "list_transactions": self._list_transactions,
             "list_regular_payments": self._list_regular_payments,
             "set_money_category": self._set_money_category,
+            "set_budget": self._set_budget,
+            "check_budgets": self._check_budgets,
         }
         try:
             if name not in tools:
@@ -375,6 +405,8 @@ class Toolbox:
         """Recent months added up, for a model that picks the wrong dates, or None if the request isn't about money."""
         if not MAY_NEED_MONEY.search(self.request):
             return None
+        if ABOUT_BUDGETS.search(self.request) and re.search(r"\d", self.request):
+            return "I want to set a budget. Call set_budget now with the category and the amount. 50k means 50000."
         self.read_money = True
         note = await asyncio.to_thread(self._recent_months)
         self.figures += [value for value, _ in _figures(note)]
@@ -404,6 +436,8 @@ class Toolbox:
                     lines.append(f"Compared with {start:%-d} to {end:%-d %B}:")
                     lines += self._difference_lines([e for e in entries if e.amount < 0], before, "out")
             last = first - timedelta(days=1)
+        budgets = self.money.budgets(newest)
+        lines += [f"Monthly budgets in {newest:%B}:", *(f"- {b}" for b in budgets)] if budgets else ["No budgets are set."]
         return "\n".join(lines + notes)
 
     def is_unbacked(self, reply: str) -> bool:
@@ -419,6 +453,9 @@ class Toolbox:
         if self.reminders_changed or ADMITS_IT_CANNOT.search(claims):
             return False
         if (CLAIMS_BROWSING.search(claims) and not self.changes) or (CLAIMS_SENDING.search(claims) and not self.allowed):
+            return True
+        asks_for_budget = ABOUT_BUDGETS.search(self.request) and not self.read_money
+        if asks_for_budget and not self.changes and CLAIMS_A_BUDGET.search(claims):
             return True
         if ASKS_FOR_A_CHANGE.search(self.request) and not self.changes and SAYS_DONE.search(claims):
             return True
@@ -743,3 +780,45 @@ class Toolbox:
         count = self.money.set_category(words, category)
         self.changes.append(f"{words} counts as {category} now.")
         return f"{words} counts as {category} now. That covers {count} transactions so far."
+
+    def _set_budget(self, category, amount) -> str:
+        category = str(category).strip().lower()
+        if category not in (EVERYTHING, *CATEGORIES) or category in ("income", OWN_TRANSFERS):
+            raise ToolError(f"There can't be a budget for {category}. Use {EVERYTHING} or one of: {', '.join(CATEGORIES)}.")
+        try:
+            limit = round(float(str(amount).replace(",", "")) * 100)
+        except (ValueError, OverflowError) as e:
+            raise ToolError("Write amount as a number, such as 50000.") from e
+        if limit < 0:
+            raise ToolError("amount can't be below 0.")
+        self.money.update()
+        before = {b.category: b.limit for b in self.money.budgets(date.today())}
+        if not limit:
+            if category not in before:
+                raise ToolError(f"There is no budget for {category}.")
+            self.money.set_budget(category, 0)
+            self.changes.append(f"The {category} budget is gone.")
+            return self.changes[-1]
+        self.money.set_budget(category, limit)
+        periods, _ = self.money.coverage()
+        month = periods[-1][1] if periods else date.today()
+        # They hear how they're doing now, so don't warn them about the same thing a moment later.
+        self.money.warnings(date.today(), category)
+        budget = next(b for b in self.money.budgets(month) if b.category == category)
+        self.changes.append(f"The {category} budget is {money(limit, budget.currency)} a month.")
+        if not periods:
+            return f"{self.changes[-1]} There are no bank statements yet, so tell them to put one in {self.money.folder}."
+        return (
+            f"{self.changes[-1]}\nIn {month:%B %Y}, up to {month:%Y-%m-%d}: {budget}.\n"
+            "They're warned when a new statement shows they're close or over, not as they spend."
+        )
+
+    def _check_budgets(self, month=None) -> str:
+        notes = self._statement_notes()
+        day = self.money.coverage()[0][-1][1]
+        if month:
+            day, _ = self._period(f"{str(month)[:7]}-01", f"{str(month)[:7]}-01")
+        found = self.money.budgets(day)
+        if not found:
+            return "There are no budgets yet. They can set one, such as 50,000 a month for eating out."
+        return "\n".join([f"Monthly budgets in {day:%B %Y}:", *(f"- {b}" for b in found), *notes])

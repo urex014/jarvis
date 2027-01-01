@@ -9,6 +9,7 @@ import os
 import re
 import sqlite3
 import statistics
+import threading
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -26,10 +27,12 @@ MONEY_DATABASE = DATABASE.with_name("money.db")
 SYMBOLS = {"NGN": "₦", "GBP": "£", "EUR": "€", "USD": "$", "INR": "₹", "GHS": "₵"}
 OWN_TRANSFERS = "between my accounts"  # neither spending nor income
 OTHER = "other"
+EVERYTHING = "all spending"  # a budget for everything together
+CLOSE_TO_BUDGET = 0.8
 # The first match wins. Short words need their own boundaries so "bolt" doesn't match "Bolton".
 CATEGORY_WORDS = {
-    "bank charges": r"charges?|fee|fees|vat|stamp duty|levy|commission|emtl|sms alert|maintenance|interest charged|cot",
-    "income": r"salary|payroll|wages|dividend|interest (paid|earned)",
+    "bank charges": r"(vat ?)?charges?|fee|fees|vat|withholding tax|stamp duty|levy|commission|emtl|sms alert|maintenance|interest charged|cot",
+    "income": r"salary|payroll|wages|dividend|interest (paid|earned|capitali[sz]ed)",
     "cash": r"atm|cash withdrawal|cash machine|cardless",
     "phone and internet": r"airtime|data (bundle|plan|purchase|subscription)|mtn|airtel|glo|9mobile|etisalat|vodafone|safaricom|o2|ee|"
     r"three|verizon|t-mobile|at&t|spectranet|smile (comms|communications)|starlink|broadband|internet",
@@ -60,7 +63,7 @@ CATEGORY_PATTERNS = {name: re.compile(rf"(?<![a-z0-9])({words})(?![a-z0-9])", re
 # Account, card and phone numbers, also when partly hidden: "5399 41** **** 1234".
 LONG_NUMBER = re.compile(r"\d(?:[ -]?[\d*]){5,}|[\dXx*]{2,}[*Xx]{2,}[\dXx* -]*\d{2,}")
 NOISE = re.compile(
-    r"\b(pos|web|purchase|payment|pymt|card|debit|direct|online|transaction|trans|txn|ref|ng|nga|lagos|lang|"
+    r"\b(pos|web|posweb|pur|nip|nibss|instant|outward|between customers|via|gtworld|gtbank|plc|purchase|payment|pymt|card|debit|direct|online|transaction|trans|txn|ref|ng|nga|lagos|lang|"
     r"jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|[^a-z&. ]+", re.I
 )
 
@@ -72,6 +75,20 @@ class Entry:
     amount: int
     currency: str
     category: str
+
+
+@dataclass
+class Budget:
+    category: str
+    limit: int
+    spent: int
+    currency: str
+
+    def __str__(self) -> str:
+        rest = self.limit - self.spent
+        left = f"{money(rest, self.currency)} left" if rest >= 0 else f"{money(-rest, self.currency)} over"
+        percent = f"{self.spent * 100 // self.limit}%"
+        return f"{self.category}: {money(self.spent, self.currency)} of {money(self.limit, self.currency)} ({percent}), {left}"
 
 
 def money(amount: int, currency: str) -> str:
@@ -94,6 +111,8 @@ class Money:
         self.folder = Path(folder)
         self.path = Path(path)
         self.unusable: dict[tuple, str] = {}
+        self.added = 0  # statements read since starting
+        self.lock = threading.Lock()  # a question and a new file can come at the same time
 
     def make_folder(self):
         try:
@@ -114,22 +133,34 @@ class Money:
             CREATE TABLE IF NOT EXISTS transactions (
                 id INTEGER PRIMARY KEY, account TEXT, currency TEXT, day TEXT, text TEXT, amount INTEGER, balance INTEGER
             );
-            CREATE TABLE IF NOT EXISTS categories (words TEXT PRIMARY KEY, category TEXT);"""
+            CREATE TABLE IF NOT EXISTS categories (words TEXT PRIMARY KEY, category TEXT);
+            CREATE TABLE IF NOT EXISTS budgets (category TEXT PRIMARY KEY, amount INTEGER);
+            CREATE TABLE IF NOT EXISTS told (what TEXT PRIMARY KEY);"""
         )
         return db
 
+    def files(self) -> frozenset[tuple]:
+        """What's in the folder, to notice when it changes."""
+        found = set()
+        for file in self.folder.rglob("*"):
+            if file.suffix.lower() == ".pdf" and file.is_file():
+                stat = file.stat()
+                found.add((file, stat.st_mtime_ns, stat.st_size))
+        return frozenset(found)
+
     def update(self) -> list[str]:
         """Reads any new statements. Returns what's wrong with the ones that can't be used."""
+        with self.lock:
+            return self._update()
+
+    def _update(self) -> list[str]:
         self.make_folder()
         password = os.environ.get("STATEMENT_PASSWORD", "")
         problems = []
         db = self._open()
         try:
-            for file in sorted(self.folder.rglob("*")):
-                if file.suffix.lower() != ".pdf" or not file.is_file():
-                    continue
-                stat = file.stat()
-                key = (file, stat.st_mtime_ns, stat.st_size)
+            for key in sorted(self.files()):
+                file = key[0]
                 if key not in self.unusable:
                     try:
                         self._add(db, file, password)
@@ -154,6 +185,7 @@ class Money:
                 "INSERT INTO statements VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (digest, file.name, found.account, found.currency, min(days), max(days), found.checked),
             )
+        self.added += 1
         logger.info("Read a statement with %d transactions.", len(found.transactions))
 
     @staticmethod
@@ -212,6 +244,80 @@ class Money:
             return sum(_plain(words) in _plain(row["text"]) for row in db.execute("SELECT text FROM transactions"))
         finally:
             db.close()
+
+    def set_budget(self, category: str, amount: int):
+        """A limit for each month, in cents or kobo. Nothing removes it."""
+        db = self._open()
+        try:
+            with db:
+                db.execute("DELETE FROM told WHERE what LIKE ?", (f"budget|{category}|%",))
+                if amount:
+                    db.execute("INSERT OR REPLACE INTO budgets VALUES (?, ?)", (category, amount))
+                else:
+                    db.execute("DELETE FROM budgets WHERE category = ?", (category,))
+        finally:
+            db.close()
+
+    def budgets(self, month: date) -> list[Budget]:
+        """Each budget with what was spent in the month `month` is in."""
+        db = self._open()
+        try:
+            rows = db.execute("SELECT * FROM budgets ORDER BY category").fetchall()
+            # A budget is in the currency they use most.
+            used = db.execute("SELECT currency FROM transactions GROUP BY currency ORDER BY count(*) DESC").fetchone()
+        finally:
+            db.close()
+        if not rows:
+            return []
+        currency = used["currency"] if used else ""
+        first = month.replace(day=1)
+        last = (first + timedelta(days=31)).replace(day=1) - timedelta(days=1)
+        spent: Counter = Counter()
+        for e in self.entries(first, last, direction="out"):
+            if e.currency == currency and e.category != OWN_TRANSFERS:
+                spent[e.category] -= e.amount
+                spent[EVERYTHING] -= e.amount
+        return [Budget(row["category"], row["amount"], spent[row["category"]], currency) for row in rows]
+
+    def _first_time(self, what: str) -> bool:
+        db = self._open()
+        try:
+            with db:
+                return db.execute("INSERT OR IGNORE INTO told VALUES (?)", (what,)).rowcount == 1
+        finally:
+            db.close()
+
+    def warnings(self, today: date, category: str = "") -> list[str]:
+        """What to tell the user about budgets they're close to or over. Each is only returned once a month."""
+        periods, _ = self.coverage()
+        if not periods:
+            return []
+        newest = min(periods[-1][1], today)
+        if (today.year - newest.year) * 12 + today.month - newest.month > 1:
+            return []  # an old statement isn't news
+        found = []
+        for b in self.budgets(newest):
+            if category and b.category != category:
+                continue
+            level = "over" if b.spent > b.limit else "close" if b.spent >= CLOSE_TO_BUDGET * b.limit else ""
+            if not level or not self._first_time(f"budget|{b.category}|{newest:%Y-%m}|{level}"):
+                continue
+            name = "total" if b.category == EVERYTHING else b.category
+            if level == "over":
+                found.append(f"You went {money(b.spent - b.limit, b.currency)} over your {money(b.limit, b.currency)} "
+                             f"{name} budget for {newest:%B}.")
+            else:
+                found.append(f"You've used {money(b.spent, b.currency)} of your {money(b.limit, b.currency)} "
+                             f"{name} budget for {newest:%B}. That leaves {money(b.limit - b.spent, b.currency)}.")
+        return found
+
+    def new_problems(self) -> list[str]:
+        """Files that can't be used and haven't been mentioned yet."""
+        return [
+            f"I couldn't use {key[0].name}: {problem}."
+            for key, problem in self.unusable.items()
+            if key[0].exists() and self._first_time(f"file|{key[0].name}|{key[1]}|{problem}")
+        ]
 
     def coverage(self) -> tuple[list[tuple[date, date]], bool]:
         """The periods the statements cover, and whether every one was proved by its running balance."""

@@ -196,7 +196,7 @@ Reading the calendar needs the internet. The offline model only sees the next tw
 
 ### Money
 
-Download statements from your bank as PDFs and put them in `~/Gideon/Statements`. Gideon reads new ones the next time you ask about money. Then try:
+Download statements from your bank as PDFs and put them in `~/Gideon/Statements`. Gideon reads them within a few seconds and tells you if something's wrong. Then try:
 
 - "How much did I spend on food in December?"
 - "What was my biggest expense last month?"
@@ -204,6 +204,10 @@ Download statements from your bank as PDFs and put them in `~/Gideon/Statements`
 - "Am I spending more than last month?"
 - "Chowdeck is groceries", to correct a category. He remembers.
 - "Transfers to my savings are between my accounts", so they don't count as spending.
+- "Keep me under 50k a month on eating out", or "set a budget of 200k for everything".
+- "How am I doing on my budget?" or "drop the eating out budget".
+
+When a new statement shows you've used 80% of a budget, and again when you go over, Gideon says so and it stays in the notch until you press **Done**. He only finds out from statements, so download one every week or so if you want the warning in time.
 
 Good to know:
 
@@ -211,7 +215,7 @@ Good to know:
 - **He only knows what's in the files.** Overlapping statements are fine: nothing counts twice.
 - **Password-protected PDFs:** add `STATEMENT_PASSWORD=...` to `~/.config/gideon/env` and restart Gideon. Scanned statements can't be read.
 - **Out loud:** replies about money always use the voice on this computer, even if you've set an ElevenLabs key.
-- **Starting over:** delete `~/.local/share/gideon/money.db`. Gideon reads the folder again, but forgets your category corrections.
+- **Starting over:** delete `~/.local/share/gideon/money.db`. Gideon reads the folder again, but forgets your budgets and category corrections.
 
 ### Browser
 

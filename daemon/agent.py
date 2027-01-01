@@ -13,7 +13,7 @@ import signal
 import subprocess
 import sys
 import time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from browser import Browser
@@ -42,6 +42,7 @@ SNOOZE_MINUTES = 10
 # Later than this, a reminder is announced as missed.
 MISSED_AFTER = timedelta(minutes=2)
 PERMISSION_TIMEOUT = 120  # seconds
+CHECK_STATEMENTS_EVERY = 5  # seconds
 
 
 class Agent:
@@ -55,6 +56,8 @@ class Agent:
         self.reminders = reminders
         self.shown: list[dict] | None = None
         self.unannounced: list[dict] = []
+        self.news: list[str] = []
+        self.statements_told = 0
         self.history: list[dict] = []
         self.last_used = 0.0
         self.task: asyncio.Task | None = None
@@ -170,11 +173,38 @@ class Agent:
             try:
                 self.unannounced += self.reminders.collect_due()
                 self._show_due()
-                if self.unannounced and not self._busy():
-                    self.task = asyncio.create_task(self._speak(self._announcement()))
+                if (self.unannounced or self.news) and not self._busy():
+                    text = self._announcement() if self.unannounced else self.news.pop(0)
+                    self.task = asyncio.create_task(self._speak(text, private=bool(FIGURE.search(text))))
             except Exception:
                 logger.exception("Couldn't check reminders")
             await asyncio.sleep(1)
+
+    async def watch_statements(self):
+        """Reads statements as they arrive. What needs attention stays in the notch like a reminder."""
+        seen = before = None
+        while True:
+            try:
+                files = await asyncio.to_thread(self.money.files)
+                # Wait until a file stops changing, because it may still be downloading.
+                if files != seen and files == before:
+                    await self._read_statements()
+                    seen = files
+                before = files
+            except Exception:
+                logger.exception("Couldn't check the statements")
+            await asyncio.sleep(CHECK_STATEMENTS_EVERY)
+
+    async def _read_statements(self):
+        await asyncio.to_thread(self.money.update)
+        added, self.statements_told = self.money.added - self.statements_told, self.money.added
+        problems, warnings = self.money.new_problems(), self.money.warnings(date.today())
+        for text in problems + warnings:
+            self.reminders.add(text, datetime.now(), state="due")
+        if added and not problems + warnings:
+            newest = self.money.coverage()[0][-1][1]
+            self.news.append(f"Got your bank statement. I'm up to date until {newest.day} {newest:%B}.")
+        self.news += problems + [f"Heads up from your bank statement. {text}" for text in warnings]
 
     def _show_due(self):
         """Keeps the notch's list of due reminders up to date."""
@@ -266,10 +296,11 @@ async def main():
     agent = Agent(AppConnection(APP_SOCKET), Reminders(), browser)
     agent.money.make_folder()
     server = await serve(agent)
-    watcher = asyncio.create_task(agent.watch_reminders())
+    watchers = [asyncio.create_task(agent.watch_reminders()), asyncio.create_task(agent.watch_statements())]
     logger.info("Ready.")
     await done.wait()
-    watcher.cancel()
+    for watcher in watchers:
+        watcher.cancel()
     server.close()
     await browser.close()
     Path(AGENT_SOCKET).unlink(missing_ok=True)

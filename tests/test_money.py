@@ -6,15 +6,17 @@ import sys
 import tempfile
 import unittest
 from datetime import date, timedelta
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "daemon"))
 
+import agent as agent_module
 import statements
 from money import Money, hide_numbers
 from reminders import Reminders
 from statements import StatementError
-from tools import Toolbox
+from tools import EVERYTHING, Toolbox
 
 logging.disable(logging.CRITICAL)
 WIDTHS = {c: w for w, cs in {278: " .,:/", 333: "-()", 556: "0123456789"}.items() for c in cs}
@@ -194,6 +196,87 @@ class MoneyTest(unittest.TestCase):
         # Only the first nine days of January are compared, and nothing was spent then.
         self.assertNotIn("Compared with", note)
         self.assertIsNone(asyncio.run(Toolbox(Reminders(":memory:"), "hello", money=self.money).money_note()))
+
+    def test_reads_gtbanks_layout(self):
+        """Centred headings over text that isn't, amounts like ".14", and remarks wrapped around their row."""
+        headings = ["Trans. Date", "Value. Date", "Reference", "Debits", "Credits", "Balance", "Originating Branch", "Remarks"]
+        at = [20, 94, 177, 274, 363, 452, 510, 700]
+        rows = [("30-Nov-2026", "", ".01", "23.67", "WITHHOLDING TAX 0210452720", "30-11-2026 Interest run"),
+                ("30-Nov-2026", ".14", "", "23.81", "INTEREST CAPITALISED 02104", "to 30-11-2026 Interest run"),
+                ("01-Dec-2026", "9,500.00", "", "9,523.81", "TRANSFER BETWEEN CUSTOMERS", "FROM CHIDI EZE")]
+        page = [(20, 40, "Guaranty Trust Bank Ltd. Account No 0123456789"), (20, 52, "Currency NIGERIAN NAIRA")]
+        page += [(x, 100, h) for x, h in zip(at, headings)]
+        for i, (day, credit, debit, balance, above, below) in enumerate(rows):
+            y = 120 + 24 * i
+            page += [(8, y, day), (80, y, day), (152, y, "'"), (513, y, "ABULE-EGBA"), (622, y - 4.6, above), (622, y + 4.6, below)]
+            page += [(x, y, text) for x, text in ((294, debit), (384, credit), (479, balance)) if text]
+        write_pdf(self.folder / "gt.pdf", [page])
+        found = statements.read(self.folder / "gt.pdf")
+        self.assertEqual([t.amount for t in found.transactions], [-1, 14, 950000])
+        self.assertEqual([t.text for t in found.transactions], [f"{r[4]} {r[5]}" for r in rows])
+        self.assertEqual((found.currency, found.account, found.checked), ("NGN", "6789", True))
+
+    def test_budgets(self):
+        self.put("a.pdf", [(date(2026, 1, 5), "KFC", -3000), (date(2026, 1, 6), "TESCO", -2000)], 100000)
+        tools, result = self.ask("keep me under 50 on eating out", "set_budget", category="eating out", amount=50)
+        self.assertEqual(tools.changes, ["The eating out budget is £50.00 a month."])
+        self.assertIn("eating out: £30.00 of £50.00 (60%), £20.00 left", result)
+        self.ask("and 45 overall", "set_budget", category=EVERYTHING, amount=45)
+        _, result = self.ask("how are my budgets?", "check_budgets")
+        self.assertIn("all spending: £50.00 of £45.00 (111%), £5.00 over", result)
+        self.ask("drop it", "set_budget", category=EVERYTHING, amount=0)
+        self.assertEqual([b.category for b in self.money.budgets(date(2026, 1, 1))], ["eating out"])
+
+    def test_warns_once_when_close_and_once_when_over(self):
+        today = date(2026, 1, 20)
+        entries = [(date(2026, 1, 5), "KFC", -3000), (date(2026, 1, 9), "KFC", -1000), (date(2026, 1, 15), "KFC", -1500)]
+        self.money.set_budget("eating out", 5000)
+        self.put("a.pdf", entries[:1], 100000)
+        self.money.update()
+        self.assertEqual(self.money.warnings(today), [])
+        self.put("b.pdf", entries[:2], 100000)
+        self.money.update()
+        self.assertEqual(
+            self.money.warnings(today),
+            ["You've used £40.00 of your £50.00 eating out budget for January. That leaves £10.00."],
+        )
+        self.assertEqual(self.money.warnings(today), [])
+        self.put("c.pdf", entries, 100000)
+        self.money.update()
+        self.assertEqual(self.money.warnings(today), ["You went £5.00 over your £50.00 eating out budget for January."])
+        self.assertEqual(self.money.warnings(today), [])
+        self.money.set_budget("eating out", 5001)
+        self.assertEqual(self.money.warnings(date(2026, 6, 1)), [])
+
+    def test_a_new_file_is_noticed(self):
+        class App:
+            def send_event(self, *args):
+                return True
+
+        async def run():
+            agent = agent_module.Agent(App(), Reminders(":memory:"))
+            agent.money = self.money
+            self.money.set_budget("eating out", 1000)
+            with patch.object(agent_module, "CHECK_STATEMENTS_EVERY", 0.01):
+                watcher = asyncio.create_task(agent.watch_statements())
+                await asyncio.sleep(0.1)
+                (self.folder / "in" / "bad.pdf").write_text("oops")
+                first = date.today().replace(day=1)
+                self.put("good.pdf", [(first, "KFC", -3000)], 100000)
+                await asyncio.sleep(0.6)
+                watcher.cancel()
+            return [r["text"] for r in agent.reminders.all("due")], agent.news
+
+        due, news = asyncio.run(run())
+        self.assertEqual(len(due), 2)
+        self.assertEqual(due[0], "I couldn't use bad.pdf: it isn't a PDF that can be opened.")
+        self.assertIn("You went £20.00 over your £10.00 eating out budget", due[1])
+        self.assertEqual(len(news), 2)
+
+    def test_claiming_a_budget_without_setting_it_is_caught(self):
+        tools = Toolbox(Reminders(":memory:"), "keep me under 50k on eating out", money=self.money)
+        self.assertTrue(tools.is_unbacked("Got it. I'll yell at you."))
+        self.assertFalse(tools.is_unbacked("Fifty what, and for which month?"))
 
     def test_made_up_amounts_are_caught(self):
         self.put("a.pdf", [(date(2026, 1, 3), "TESCO", -4730012)], 100000000)
