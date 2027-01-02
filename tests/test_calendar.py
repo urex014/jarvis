@@ -94,6 +94,8 @@ class CalendarTest(unittest.TestCase):
         ):
             change.start()
             self.addCleanup(change.stop)
+        if not hasattr(time, "tzset"):
+            self.skipTest("Windows can't change the time zone for one program")
         time.tzset()
         self.addCleanup(time.tzset)
         self.addCleanup(folder.cleanup)

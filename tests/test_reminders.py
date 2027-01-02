@@ -100,6 +100,16 @@ class ToolboxTest(unittest.TestCase):
         self.assertEqual(len(self.reminders.all()), 1)
 
 
+    def test_saying_it_was_already_set_is_true(self):
+        tools = Toolbox(self.reminders, "remind me to call mum tomorrow")
+        at = (datetime.now() + timedelta(days=1)).isoformat(timespec="minutes")
+        self.reminders.add("call mum", datetime.fromisoformat(at))
+        text, failed = tools.run("set_reminder", {"text": "call mum", "at": at})
+        self.assertFalse(failed)
+        self.assertFalse(tools.is_unbacked(text))
+        self.assertFalse(tools.is_unbacked("That reminder is already set."))
+        self.assertEqual(len(self.reminders.all()), 1)
+
     def test_spots_claims_with_nothing_behind_them(self):
         for reply in ("I will remind you on Monday.", "I've cancelled it.", "You have no reminders."):
             self.assertTrue(self.tools.is_unbacked(reply), reply)

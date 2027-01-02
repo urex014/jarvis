@@ -8,6 +8,7 @@ import json
 import os
 import plistlib
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -77,8 +78,9 @@ def setup():
 
 def missing_tools() -> list[str]:
     missing = []
-    if not shutil.which("npm"):
-        missing.append("Node.js: https://nodejs.org")
+    node = shutil.which("node") and subprocess.run(["node", "--version"], capture_output=True, text=True).stdout
+    if not node or not shutil.which("npm") or int(node.strip("v\n").split(".")[0]) < 22:
+        missing.append("Node.js 22 or newer: https://nodejs.org")
     if not shutil.which("cargo"):
         missing.append("Rust: https://rustup.rs")
     if MAC and subprocess.run(["xcode-select", "-p"], capture_output=True).returncode:
@@ -105,7 +107,7 @@ def start():
             print(f"The {name} is already running.")
             continue
         process = launch(program, log)
-        if not wait_until(lambda: ipc.is_running(address) or process.poll() is not None, 30) or process.poll() is not None:
+        if not wait_until(lambda: ipc.is_running(address) or process.poll() is not None, 90) or process.poll() is not None:
             end = "\n".join(log.read_text(errors="replace").splitlines()[-8:])
             sys.exit(f"The {name} didn't start. The end of {log}:\n\n{end}")
     bind_on_hyprland()
@@ -275,7 +277,11 @@ def download(url: str, to: Path):
     """Leaves no half-downloaded file behind."""
     part = to.with_name(f"{to.name}.part")
     try:
-        with urllib.request.urlopen(url, timeout=30) as reply, open(part, "wb") as file:
+        # Python from python.org has no certificates on a Mac, so use the ones its packages brought.
+        secure = ssl.create_default_context()
+        for certificates in (PROJECT / ".venv").glob("[Ll]ib/**/certifi/cacert.pem"):
+            secure.load_verify_locations(certificates)
+        with urllib.request.urlopen(url, timeout=30, context=secure) as reply, open(part, "wb") as file:
             shutil.copyfileobj(reply, file)
     except OSError as e:
         part.unlink(missing_ok=True)

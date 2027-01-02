@@ -571,7 +571,7 @@ class Toolbox:
             when = next_time(when, repeat, now)
         self._check_future(when, now)
         if any(r["text"] == text and r["at"] == when for r in self.reminders.all("waiting")):
-            return "That reminder is already set."
+            return self._changed(f"That reminder is already set for {describe(when, now).removeprefix('on ')}: {text}.")
 
         self.reminders.add(text, when, repeat)
         every = {None: "", "daily": ", then every day", "weekdays": ", then every weekday", "weekly": ", then every week"}

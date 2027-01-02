@@ -1,115 +1,155 @@
 # Gideon
 
-A desktop assistant for Linux that lives in a notch at the top of your screen. Say its name or click it, ask by voice or by typing, and it answers in the notch and out loud.
+An assistant that lives in a notch at the top of your screen. Say "Gideon", press a shortcut or click the notch, and ask.
 
-It can set reminders, read your Google Calendar, answer questions about your spending and use a web browser. Adding calendar events is planned and not built yet.
+He can set reminders, read your Google Calendar, answer questions about your spending and use a web browser. He's casual and a bit sarcastic.
 
----
+| | Works? |
+|---|---|
+| **Linux** | Yes. Tested from setup to talking, on Ubuntu. |
+| **Windows 10 and 11** | Should. It's new and nobody has run the whole thing on a real Windows computer yet. |
+| **Mac** | Should. It's new and nobody has run it on a real Mac yet. |
 
-## How it works
+## Set up
 
-```mermaid
-flowchart LR
-    Wake[Wake word daemon] -->|starts| Mic[voice_route.sh]
-    Mic --> STT[Transcription]
-    STT -->|prompt| Agent[Agent]
-    Notch[Notch app] -->|typed prompt| Agent
-    Agent <--> Claude[Claude, online]
-    Agent <-.->|if unreachable| Local[Ollama, offline]
-    Agent --> TTS[Speech]
-    Wake & STT & Agent & TTS -->|events| Notch
-```
+Pick your system and follow the steps in order. It takes about 15 minutes, mostly waiting.
 
-- **Notch app** (`src/`, `src-tauri/`): the Tauri and React interface. On Hyprland, Sway and KDE it is a layer-shell surface; on X11 and GNOME it is an always-on-top window.
-- **Wake word** (`daemon/wake_word_daemon.py`): listens offline for "Gideon" or "Hey Gideon" with Vosk.
-- **Transcription** (`daemon/transcription_service.py`): turns speech into text offline and hands the prompt over after 0.9s of silence.
-- **Agent** (`daemon/agent.py`, `daemon/models.py`): asks Claude Haiku 5.5, or a local Qwen model if Claude can't be reached. Besides talking, it can only use the tools in `daemon/tools.py`; it has no access to your files or commands.
-- **Browser** (`daemon/browser.py`): opens pages, searches, reads, clicks and types in its own browser window, and asks you before it sends or presses anything.
-- **Reminders** (`daemon/reminders.py`): kept in `~/.local/share/gideon/gideon.db`, on this computer only. When online, reminder text is sent to Anthropic if Gideon needs it to answer you.
-- **Calendar** (`daemon/google_calendar.py`): reads your Google Calendar when you ask, and can't change it. Nothing from it is saved on your computer. When online, the titles, times and places of the events it looks up are sent to Anthropic so it can answer.
-- **Money** (`daemon/statements.py`, `daemon/money.py`): reads PDF bank statements you put in a folder and adds them up on this computer, in `~/.local/share/gideon/money.db`. It never connects to your bank. If you connect Gmail, it also reads GTBank's alert emails (`daemon/alerts.py`). When online, the totals and payments needed for an answer are sent to Anthropic, without account, card or phone numbers.
-- **Speech** (`daemon/tts_service.py`): reads replies aloud with Piper, or ElevenLabs if a key is set.
+- [Linux](#linux)
+- [Windows](#windows)
+- [Mac](#mac)
 
----
+You also need a Claude API key, which you create at [platform.claude.com](https://platform.claude.com). You pay Anthropic for what you use. Without a key, Gideon can use a smaller [offline model](#work-without-internet).
 
-## Prerequisites & Dependencies
+### Linux
 
-### 1. System Packages (Linux / Debian / Ubuntu)
+1. Install [Node.js](https://nodejs.org) 22 or newer and [Rust](https://rustup.rs).
+2. Install the system packages. On Ubuntu or Debian:
 
-Install these, plus [Rust](https://rustup.rs) and Node.js:
+   ```bash
+   sudo apt install git build-essential pkg-config libwebkit2gtk-4.1-dev libgtk-layer-shell-dev librsvg2-dev libportaudio2 pipewire-alsa python3-venv
+   ```
 
-```bash
-sudo apt update
-sudo apt install -y \
-  build-essential \
-  libwebkit2gtk-4.1-dev \
-  libgtk-layer-shell-dev \
-  librsvg2-dev \
-  pipewire \
-  pipewire-pulse \
-  pulseaudio-utils \
-  alsa-utils
-```
+   On Arch or Fedora, skip this. Step 4 tells you what to install.
+3. Download Gideon:
 
-### 2. Build the notch app
+   ```bash
+   git clone -b claude/rename-to-gideon https://github.com/urex014/jarvis.git gideon
+   cd gideon
+   ```
+4. Set him up. Paste your Claude key when he asks:
 
-```bash
-npm install
-npm run tauri build -- --no-bundle
-```
+   ```bash
+   python3 gideon.py setup
+   ```
+5. Start him:
 
-### 3. Python Virtual Environment
+   ```bash
+   python3 gideon.py start
+   ```
 
-Set up the dedicated Python environment:
+Say "Gideon", or click the notch.
 
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-```
+**Shortcut:** on Hyprland, Super+G works by itself. On other desktops, open the keyboard settings and add a shortcut that runs `python3 /full/path/to/gideon/gideon.py shortcut`.
 
-### 4. Acoustic & Voice Models
+### Windows
 
-Place the required offline models in your user cache:
+1. Open **PowerShell** and install the tools, one line at a time. Say yes when Windows asks:
 
-- **Vosk STT Model:**
-  ```bash
-  mkdir -p ~/.cache/vosk
-  cd ~/.cache/vosk
-  wget https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
-  unzip vosk-model-small-en-us-0.15.zip
-  ```
-  Expected path: `~/.cache/vosk/vosk-model-small-en-us-0.15`
+   ```powershell
+   winget install Git.Git
+   winget install Python.Python.3.12
+   winget install OpenJS.NodeJS.LTS
+   winget install Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+   winget install Rustlang.Rustup
+   ```
+2. Close PowerShell and open it again, so it finds them.
+3. Download Gideon:
 
-- **Piper TTS British Voice Model:**
-  ```bash
-  mkdir -p ~/.cache/piper
-  cd ~/.cache/piper
-  wget https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_GB/alan/medium/en_GB-alan-medium.onnx
-  wget https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_GB/alan/medium/en_GB-alan-medium.onnx.json
-  ```
-  Expected path: `~/.cache/piper/en_GB-alan-medium.onnx`
+   ```powershell
+   git clone -b claude/rename-to-gideon https://github.com/urex014/jarvis.git gideon
+   cd gideon
+   ```
+4. Set him up. Paste your Claude key when he asks:
 
----
+   ```powershell
+   py gideon.py setup
+   ```
+5. Start him:
 
-### 5. Connect the models
+   ```powershell
+   py gideon.py start
+   ```
 
-**Online:** create an API key in the [Claude Console](https://platform.claude.com) and save it where only you can read it:
+Say "Gideon", press **Ctrl+Alt+G**, or click the notch.
 
-```bash
-mkdir -p ~/.config/gideon
-(umask 077; echo 'ANTHROPIC_API_KEY=your-key' > ~/.config/gideon/env)
-```
+**If he can't hear you:** open Settings > Privacy & security > Microphone, and turn on **Let desktop apps access your microphone**.
 
-**Offline (optional):** install [Ollama](https://ollama.com/download), then download the local model once:
+Wherever this guide says `python3`, type `py` instead.
 
-```bash
-./scripts/setup_offline.sh
-```
+### Mac
 
-Your voice is always transcribed on your computer. When online, the text of your requests is sent to Anthropic.
+1. Open **Terminal** and install Apple's developer tools:
 
-### 6. Connect Google Calendar (optional)
+   ```bash
+   xcode-select --install
+   ```
+2. Install [Python](https://www.python.org/downloads) 3.12 or newer, [Node.js](https://nodejs.org) 22 or newer, and [Rust](https://rustup.rs). The Python that comes with a Mac is too old.
+3. Close Terminal and open it again, so it finds them.
+4. Download Gideon:
+
+   ```bash
+   git clone -b claude/rename-to-gideon https://github.com/urex014/jarvis.git gideon
+   cd gideon
+   ```
+5. Set him up. Paste your Claude key when he asks:
+
+   ```bash
+   python3 gideon.py setup
+   ```
+6. Start him. When the Mac asks if Terminal can use the microphone, choose **Allow**:
+
+   ```bash
+   python3 gideon.py start
+   ```
+
+Say "Gideon", press **Control+Option+G**, or click the notch. It isn't Cmd+G, because most apps use that to find the next match.
+
+**If he can't hear you:** open System Settings > Privacy & Security > Microphone, turn on Terminal, and restart Gideon.
+
+On a MacBook with a camera notch, Gideon sits just below it.
+
+## Everyday commands
+
+Run these in the `gideon` folder. In this guide, `~` means your home folder.
+
+| Command | What it does |
+|---|---|
+| `python3 gideon.py start` | Starts Gideon |
+| `python3 gideon.py stop` | Stops him |
+| `python3 gideon.py restart` | Restarts him, for example after changing a setting |
+| `python3 gideon.py status` | Shows what works and what's missing |
+| `python3 gideon.py login on` | Starts him when you log in. `login off` undoes it |
+| `python3 gideon.py key` | Changes your Claude key |
+| `python3 gideon.py say "Hello"` | Tests his voice |
+
+**To update:** run `git pull`, then `python3 gideon.py stop`, `setup` and `start`.
+
+## If something's wrong
+
+Run `python3 gideon.py status` first. It says what's missing and how to fix it.
+
+- **He doesn't react to his name:** "Hey Gideon" is easier for him to catch. Check that the right microphone is chosen in your sound settings, then restart him.
+- **He can't think:** check your key with `python3 gideon.py key`, and that your Anthropic account has credit.
+- **Setup stops:** fix what it says and run it again. It carries on where it stopped.
+- **Something else:** look at the end of `.local/share/gideon/run/agent.log` in your home folder.
+
+## Extras
+
+### Work without internet
+
+Install [Ollama](https://ollama.com/download) and open it, then run `python3 gideon.py offline`. It's a download of a few GB. Gideon uses this smaller model when he can't reach Claude. It's slow without a good graphics card.
+
+### Google Calendar
 
 Google only lets registered apps read a calendar, so you register your own copy of Gideon once. It's free.
 
@@ -118,87 +158,37 @@ Google only lets registered apps read a calendar, so you register your own copy 
 3. Open **Google Auth Platform**, press **Get started**, and choose **External** as the audience.
 4. Under **Audience**, press **Publish app**. If you leave it in testing, Google signs Gideon out every 7 days.
 5. Under **Clients**, create a client of the type **Desktop app** and download its JSON file.
-6. Move that file into place and sign in:
-
-   ```bash
-   mkdir -p ~/.config/gideon
-   mv ~/Downloads/client_secret_*.json ~/.config/gideon/google_client.json
-   chmod 600 ~/.config/gideon/google_client.json
-   ./scripts/connect_calendar.sh
-   ```
+6. Rename the file to `google_client.json` and move it to the `.config/gideon` folder in your home folder. Create the folder if it isn't there.
+7. Run `python3 gideon.py connect calendar` and sign in.
 
 Google will warn that it hasn't verified the app. That's expected, because the app is your own: choose **Advanced**, then continue. Tick both permissions. Gideon asks only to see your events and your list of calendars.
 
 It reads the calendars that are ticked in Google Calendar. To disconnect, delete `~/.config/gideon/google_token.json` and remove Gideon from your [Google connections](https://myaccount.google.com/connections).
 
-### 7. Connect Gmail for GTBank alerts (optional)
+### GTBank alerts from Gmail
 
 Gideon can read GTBank's alert emails, so he knows what you spent without waiting for a statement.
 
-1. Do steps 1 to 6 above first, if you haven't. It's the same Google project and client file.
+1. Do the calendar steps above first, if you haven't. It's the same Google project and client file.
 2. In the same project, search for **Gmail API** and turn it on.
-3. Sign in with the Google account that gets the alerts:
-
-   ```bash
-   ./scripts/connect_gmail.sh
-   ```
+3. Run `python3 gideon.py connect gmail` and sign in with the Google account that gets the alerts.
 
 Google has no permission for one sender only, so its page says Gideon can read all your email. Gideon only asks Gmail for messages from `GeNS@gtbank.com`, and he can't send, change or delete anything. He skips messages that Google couldn't confirm came from the bank, and tells you.
 
 The first time, he reads the last 90 days. After that he checks every 2 minutes. Payments are kept in `~/.local/share/gideon/money.db`, and the access is kept in `~/.config/gideon/gmail_token.json`. Don't share that file.
 
-If Google signs him out, he tells you once and you run the script again. To disconnect, delete `gmail_token.json` and remove Gideon from your [Google connections](https://myaccount.google.com/connections). That also disconnects the calendar.
-
----
-
-## Running
-
-```bash
-./scripts/start_all.sh   # notch, agent and wake word daemon
-./scripts/stop_all.sh
-```
-
-To start Gideon with Hyprland, add this to `hyprland.conf` with your own path:
-
-```
-exec-once = ~/projects/gideon/scripts/start_all.sh
-```
-
-Super+G wakes Gideon. On Hyprland, `start_all.sh` sets it up if that shortcut is free, until you reload Hyprland's config. To keep it for good, or to use another key, add this with your own path:
-
-```
-bind = SUPER, G, exec, ~/projects/gideon/scripts/wake.sh
-```
-
-On other desktops, make a shortcut for `scripts/wake.sh` in the keyboard settings.
-
-To run the two daemons as systemd services instead, with the project in `~/projects/gideon`:
-
-```bash
-mkdir -p ~/.config/systemd/user
-cp daemon/gideon-*.service ~/.config/systemd/user/
-systemctl --user daemon-reload
-systemctl --user enable --now gideon-wake.service gideon-agent.service
-```
-
-If Gideon then can't open its browser, run `systemctl --user import-environment DISPLAY WAYLAND_DISPLAY` when your desktop starts.
-
-For development, `npm run tauri dev` runs the notch with live reload. Start the daemons separately.
-
----
+If Google signs him out, he tells you once and you run that command again. To disconnect, delete `gmail_token.json` and remove Gideon from your [Google connections](https://myaccount.google.com/connections). That also disconnects the calendar.
 
 ## Using Gideon
 
-Gideon is casual and sarcastic. To change how he talks, edit `SYSTEM` in `daemon/models.py`.
-
-- **By voice:** say "Gideon" or "Hey Gideon", then ask. The notch opens and shows what it hears. If he misses "Gideon", "Hey Gideon" is easier for him to catch.
-- **By shortcut:** press Super+G and talk. Press it again to send him away.
+- **By voice:** say "Gideon" and ask, in one go or after the chime. He answers when you pause.
+- **By shortcut:** press it and talk. Press it again to send him away.
 - **By typing:** click the notch, type and press Enter.
-- **To stop:** press Stop or Escape, or say "Gideon stop".
+- **To stop him:** press Stop or Escape, or say "Gideon stop".
 
-While the notch is small, Gideon's eyes follow your cursor. This works on Hyprland and X11, because other Wayland desktops don't tell apps where the cursor is.
+The notch closes 4 seconds after he finishes, unless your pointer is over it or you're typing. While it's small, his eyes follow your cursor. On Linux, that needs Hyprland or X11.
 
-The notch closes 4 seconds after it finishes, unless your pointer is over it or you're typing.
+To change how he talks, edit `SYSTEM` in `daemon/models.py`.
 
 ### Reminders
 
@@ -231,7 +221,7 @@ Good to know:
 
 - **Wrong figures are refused.** Gideon follows the running balance down the statement. If a line doesn't add up, he doesn't use that file and tells you why. Statements without a running balance can't be checked this way, and he says so.
 - **He only knows what the bank sent.** Overlapping statements and alerts are fine: nothing counts twice. Alerts can miss some charges, so add a statement now and then. It replaces the alerts for the same days.
-- **Password-protected PDFs:** add `STATEMENT_PASSWORD=...` to `~/.config/gideon/env` and restart Gideon. Scanned statements can't be read.
+- **Password-protected PDFs:** add `STATEMENT_PASSWORD=...` to the [settings](#settings) and restart Gideon. Scanned statements can't be read.
 - **Out loud:** replies about money always use the voice on this computer, even if you've set an ElevenLabs key.
 - **Starting over:** delete `~/.local/share/gideon/money.db`. Gideon reads the folder again, but forgets your budgets and category corrections.
 
@@ -246,52 +236,13 @@ Ask "open YouTube", "search for flights to Accra" or "find the bakery's opening 
 
 When online, the text of pages Gideon reads is sent to Anthropic. The offline model can only open pages and search.
 
-### Text-to-Speech Invocation
+## Settings
 
-To test or trigger voice synthesis manually from the command line:
-
-```bash
-# A test line
-./scripts/speak.sh
-
-# Custom phrase
-./scripts/speak.sh "Say something nice about me."
-```
-
-### Manual Microphone Routing
-
-To test the microphone capture and STT pipeline independently:
-
-```bash
-# Start capture and real-time STT
-./scripts/voice_route.sh start
-
-# Check recorder and STT status
-./scripts/voice_route.sh status
-
-# Stop capture
-./scripts/voice_route.sh stop
-```
-
-### Emergency Halt
-
-To immediately abort speech synthesis, stop audio recording, cancel active agent executions, and reset IPC state:
-
-```bash
-./scripts/emergency_stop.sh
-```
-
-Alternatively, say **"Gideon, stop"**, **"Cancel"**, or **"Quiet"** at any time.
-
----
-
-## Configuration & Environment Variables
-
-Put these in `~/.config/gideon/env`, one `NAME=value` per line.
+Put these in the file `.config/gideon/env` in your home folder, one `NAME=value` per line, and restart Gideon.
 
 | Variable | Description | Default |
 |---|---|---|
-| `ELEVENLABS_API_KEY` | Optional API key for cloud ElevenLabs TTS | *None (uses local Piper)* |
+| `ELEVENLABS_API_KEY` | Optional key for an ElevenLabs voice | *None (uses the voice on your computer)* |
 | `ELEVENLABS_VOICE_ID` | Preferred ElevenLabs voice ID | `JBFqnCBsd6RMkjVDRZzb` (British) |
 | `ANTHROPIC_API_KEY` | Key for the online model | *None (uses the offline model)* |
 | `GIDEON_ONLINE_MODEL` | Claude model to use | `claude-haiku-5-5` |
@@ -300,14 +251,36 @@ Put these in `~/.config/gideon/env`, one `NAME=value` per line.
 | `GIDEON_STATEMENTS` | Folder to read statements from | `~/Gideon/Statements` |
 | `GIDEON_BROWSER` | Browser to use, as a command or path | The first one found |
 | `GIDEON_SEARCH_URL` | Search engine address, ending where the search words go | `https://duckduckgo.com/?q=` |
-| `GIDEON_HOME` | Project folder the notch runs scripts from | The folder it was built in |
-| `XDG_RUNTIME_DIR` | Directory used for audio FIFOs and PID tracking | `/tmp` |
 
-### IPC Sockets & Runtime Files
+## Privacy
 
-- `/tmp/gideon.sock`: events from the daemons to the notch, one JSON object per line.
-- `/tmp/gideon_agent.sock`: prompts and stop requests to the agent.
-- `/tmp/gideon_is_speaking`: Ephemeral lockfile used to suppress microphone acoustic feedback while TTS is speaking.
-- `/tmp/gideon_app.log`: Diagnostic log for the notch.
-- `/tmp/gideon_wake_daemon.log`: Diagnostic log for wake word detection.
-- `/tmp/gideon_agent.log`: Diagnostic log for the agent.
+- **Your voice** is turned into text on your computer. Nothing he hears is saved.
+- **Online**, the text of your requests goes to Anthropic, with what Gideon needs to answer: reminders, calendar events he looks up, money totals and payments, and the text of web pages he reads. Long account numbers are hidden first.
+- **With the offline model**, none of that goes to an AI company.
+- **His voice** is made on your computer, unless you set an ElevenLabs key. Then his replies go to ElevenLabs, except ones about money.
+- **Your data** is in `.local/share/gideon` in your home folder, and your keys are in `.config/gideon`. Don't share either.
+
+## How it works
+
+```mermaid
+graph LR
+    Mic((Microphone)) --> Ears[ears.py<br/>wake word and speech to text, offline]
+    Ears --> Agent[agent.py]
+    Notch[The notch<br/>Tauri and React] <--> Agent
+    Agent <-->|online| Claude
+    Agent <-.->|if unreachable| Ollama
+    Agent --> Voice[tts_service.py<br/>Piper, offline]
+```
+
+- `gideon.py` sets up, starts and stops everything.
+- `daemon/` is the agent and what it can do: `reminders.py`, `google_calendar.py`, `money.py` with `statements.py` and `alerts.py`, and `browser.py`. `tools.py` is how the models use them.
+- `src/` is what you see in the notch. `src-tauri/` is its window: `notch.rs` on Linux and `notch_desktop.rs` on Mac and Windows.
+- The notch and the agent talk over a connection that stays on your computer and needs a secret, so other programs and websites can't use it.
+
+To work on the notch with live reload, run `npm run tauri dev` instead of starting it with `gideon.py`. To run the tests:
+
+```bash
+.venv/bin/python -m unittest discover tests
+```
+
+GitHub also sets Gideon up and starts him on Linux, Mac and Windows after every push.

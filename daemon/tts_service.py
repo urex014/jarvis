@@ -4,11 +4,11 @@ It prints "playing" when the sound starts.
 """
 
 import argparse
-import json
 import logging
 import os
 import re
-import urllib.request
+
+import requests
 
 from paths import VOICE, command
 
@@ -70,15 +70,17 @@ def clean_text_for_speech(raw_text: str, max_sentences: int = 2, max_words: int 
 
 def from_elevenlabs(text: str, api_key: str) -> bytes | None:
     voice = os.environ.get("ELEVENLABS_VOICE_ID", "JBFqnCBsd6RMkjVDRZzb")  # George, British
-    request = urllib.request.Request(
-        f"https://api.elevenlabs.io/v1/text-to-speech/{voice}?output_format=pcm_{ELEVENLABS_RATE}",
-        data=json.dumps({"text": text, "model_id": "eleven_multilingual_v2"}).encode(),
-        headers={"Content-Type": "application/json", "xi-api-key": api_key},
-    )
     try:
-        with urllib.request.urlopen(request, timeout=10) as response:
-            return response.read()
-    except OSError as e:
+        reply = requests.post(
+            f"https://api.elevenlabs.io/v1/text-to-speech/{voice}",
+            params={"output_format": f"pcm_{ELEVENLABS_RATE}"},
+            json={"text": text, "model_id": "eleven_multilingual_v2"},
+            headers={"xi-api-key": api_key},
+            timeout=10,
+        )
+        reply.raise_for_status()
+        return reply.content
+    except requests.RequestException as e:
         logger.warning("ElevenLabs didn't answer (%s). Using the voice on this computer.", e)
         return None
 
