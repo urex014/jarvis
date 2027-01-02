@@ -423,7 +423,7 @@ class Toolbox:
         for n in range(NOTE_MONTHS):
             first = last.replace(day=1)
             if entries := self._entries(first, last, None, None, None):
-                part = f" up to {last:%-d %B}" if n == 0 and (last + timedelta(days=1)).day != 1 else ""
+                part = f" up to {last.day} {last:%B}" if n == 0 and (last + timedelta(days=1)).day != 1 else ""
                 lines += [f"{first:%B %Y}{part}:", *self._total_lines(entries, None)]
                 lines += self._group_lines([e for e in entries if e.amount < 0], "category")
                 biggest = min(entries, key=lambda e: e.amount)
@@ -433,7 +433,7 @@ class Toolbox:
                 start = end.replace(day=1)
                 end = min(end, start + timedelta(days=last.day - 1)) if part else end
                 if before := self._entries(start, end, None, None, "out"):
-                    lines.append(f"Compared with {start:%-d} to {end:%-d %B}:")
+                    lines.append(f"Compared with {start.day} to {end.day} {end:%B}:")
                     lines += self._difference_lines([e for e in entries if e.amount < 0], before, "out")
             last = first - timedelta(days=1)
         budgets = self.money.budgets(newest)

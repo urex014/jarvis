@@ -1,6 +1,6 @@
 vosk
 sounddevice
-piper-tts
+piper-tts>=1.9
 anthropic>=1
 ollama
 google-auth-oauthlib

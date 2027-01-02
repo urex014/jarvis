@@ -13,7 +13,8 @@ export type GideonEvent =
   | { event: "reminders"; due: Reminder[] }
   /** Something the agent may only do if the person agrees. An empty question means it's settled. */
   | ({ event: "permission" } & Permission)
-  | { event: "stop" };
+  | { event: "stop" }
+  | { event: "failed"; message: string };
 
 export interface Permission {
   id: number;
@@ -32,8 +33,7 @@ export type UserAction =
   | { event: "close" }
   | { event: "listen" }
   | { event: "ask"; prompt: string }
-  | { event: "reminder_handled"; id: number }
-  | { event: "failed"; message: string };
+  | { event: "reminder_handled"; id: number };
 
 export type Phase = "idle" | "listening" | "thinking" | "speaking";
 

@@ -9,7 +9,8 @@ from google.auth.exceptions import GoogleAuthError, RefreshError
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 
-CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "gideon"
+from paths import CONFIG
+
 CLIENT_FILE = CONFIG / "google_client.json"
 
 

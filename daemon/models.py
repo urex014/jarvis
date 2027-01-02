@@ -9,6 +9,7 @@ import anthropic
 import httpx2
 import ollama
 
+from paths import command
 from tools import DEFINITIONS, Toolbox
 
 ONLINE_MODEL = os.environ.get("GIDEON_ONLINE_MODEL", "claude-haiku-5-5")
@@ -149,7 +150,7 @@ async def ask_online(messages: list[dict], tools: Toolbox) -> AsyncIterator[str]
                 messages += [{"role": "assistant", "content": final.content}, {"role": "user", "content": results}]
         raise Unreachable("it kept using tools without answering")
     except (anthropic.AuthenticationError, anthropic.PermissionDeniedError) as e:
-        raise ModelError("Anthropic didn't like that API key. Check ~/.config/gideon/env.") from e
+        raise ModelError(f"Anthropic didn't like that API key. Set a new one with: {command('key')}") from e
     except anthropic.NotFoundError as e:
         raise ModelError(f"Anthropic has no model called {ONLINE_MODEL}.") from e
     except anthropic.RateLimitError as e:

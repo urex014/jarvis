@@ -26,7 +26,11 @@ class Recognizer:
         return json.dumps({"text": self.text[:-1]})
 
     def FinalResult(self):
-        return json.dumps({"text": Recognizer.second_opinion})
+        words = Recognizer.second_opinion.split()
+        return json.dumps({"result": [{"word": word, "end": 0.5 * (n + 1)} for n, word in enumerate(words)]})
+
+    def SetWords(self, on):
+        pass
 
     def PartialResult(self):
         return json.dumps({"partial": self.text})

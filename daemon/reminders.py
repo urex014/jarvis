@@ -5,7 +5,9 @@ import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
 
-DATABASE = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "gideon" / "gideon.db"
+from paths import DATA
+
+DATABASE = DATA / "gideon.db"
 REPEATS = ("daily", "weekdays", "weekly")
 
 

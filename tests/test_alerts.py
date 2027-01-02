@@ -20,6 +20,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parent.parent / "daemon"), str(Path
 import agent as agent_module
 import alerts
 from money import Money
+from paths import command
 from reminders import Reminders
 from test_money import statement
 from tools import Toolbox
@@ -201,7 +202,7 @@ We wish to inform you that a CREDIT transaction occurred on your account with us
 
         budget, expired = asyncio.run(run())
         self.assertIn("used ₦6,000.00 of your ₦7,000.00 eating out budget", budget)
-        self.assertEqual(expired, "I can't see your bank alerts anymore. Gmail needs connecting again. Run scripts/connect_gmail.sh.")
+        self.assertEqual(expired, f"I can't see your bank alerts anymore. Gmail needs connecting again. Run {command('connect gmail')}.")
 
     def test_only_asks_to_read(self):
         self.assertEqual(alerts.SCOPES, ["https://www.googleapis.com/auth/gmail.readonly"])

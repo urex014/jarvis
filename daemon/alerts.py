@@ -16,6 +16,7 @@ from email.utils import parseaddr
 import requests
 
 from google_account import CLIENT_FILE, CONFIG, GoogleAccount
+from paths import command
 from statements import find_day
 
 TOKEN_FILE = CONFIG / "gmail_token.json"
@@ -207,7 +208,7 @@ def _get(token: str, path: str, query: dict) -> dict:
 
 
 def _account() -> GoogleAccount:
-    return GoogleAccount("Gmail", "scripts/connect_gmail.sh", SCOPES, CLIENT_FILE, TOKEN_FILE, AlertError, GmailExpired)
+    return GoogleAccount("Gmail", command("connect gmail"), SCOPES, CLIENT_FILE, TOKEN_FILE, AlertError, GmailExpired)
 
 
 def connect(**options):

@@ -11,6 +11,7 @@ from urllib.parse import quote
 import requests
 
 from google_account import CLIENT_FILE, CONFIG, GoogleAccount
+from paths import command
 
 TOKEN_FILE = CONFIG / "google_token.json"
 SCOPES = [
@@ -102,7 +103,7 @@ def _get_all(token: str, path: str, query: dict) -> list[dict]:
 
 def _account() -> GoogleAccount:
     return GoogleAccount(
-        "Google Calendar", "scripts/connect_calendar.sh", SCOPES, CLIENT_FILE, TOKEN_FILE, CalendarError
+        "Google Calendar", command("connect calendar"), SCOPES, CLIENT_FILE, TOKEN_FILE, CalendarError
     )
 
 

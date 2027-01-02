@@ -6,21 +6,21 @@ offline one if that can't be reached, and streams the reply back and to speech.
 """
 
 import asyncio
-import json
 import logging
-import os
 import signal
-import subprocess
 import sys
 import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import alerts
+import ipc
 from browser import Browser
-from ipc import AGENT_SOCKET, APP_SOCKET, AppConnection
+from hearing import Hearing
+from ipc import AppConnection
 from money import Money
 from models import ModelError, Unreachable, ask_offline, ask_online
+from paths import AGENT_LOG, command
 from reminders import Reminders, describe
 from tools import FIGURE, Toolbox
 
@@ -32,8 +32,6 @@ logging.basicConfig(
 logging.getLogger("httpx2").setLevel(logging.WARNING)
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logger = logging.getLogger("GideonAgent")
-
-SPEAKING_FLAG = Path("/tmp/gideon_is_speaking")
 
 # Follow-up questions work within one conversation, which ends after a quiet spell.
 MAX_TURNS = 10
@@ -50,6 +48,7 @@ CHECK_ALERTS_EVERY = 120  # seconds
 class Agent:
     def __init__(self, app: AppConnection, reminders: Reminders, browser: Browser | None = None):
         self.browser = browser
+        self.hearing = Hearing(self._heard)
         self.money = Money()
         self.question: dict | None = None
         self.next_question = 1
@@ -70,8 +69,33 @@ class Agent:
         self._interrupt()
         self.task = asyncio.create_task(self._answer(prompt))
 
+    def listen(self):
+        """Takes a spoken request, as if they'd said his name."""
+        self._interrupt()
+        self.hearing.tell("listen")
+
+    def _heard(self, event: dict):
+        match event["event"]:
+            case "wake":
+                self.app.send_event("wake_word")
+            case "listening":
+                self.app.send_event("stt_state", {"state": "listening"})
+            case "partial":
+                self.app.send_event("stt_partial", {"text": event["text"]})
+            case "nothing":
+                self.app.send_event("stt_state", {"state": "idle"})
+            case "request":
+                self.app.send_event("command_handoff", {"prompt": event["text"]})
+                self.ask(event["text"])
+            case "stop":
+                self.stop()
+            case "broken":
+                logger.error("%s", event["reason"])
+                self.app.send_event("failed", {"message": event["reason"]})
+
     def stop(self):
         logger.info("Stopped by the user.")
+        self.hearing.tell("cancel")
         self._interrupt()
         self.app.send_event("stop")
 
@@ -84,10 +108,7 @@ class Agent:
     def _hush(self):
         if self.speech and self.speech.returncode is None:
             self.speech.kill()
-            # Killing the speech process leaves its audio player running.
-            for player in ("paplay", "pw-play", "aplay"):
-                subprocess.run(["pkill", "-9", player], capture_output=True)
-        SPEAKING_FLAG.unlink(missing_ok=True)
+            self.hearing.tell("quiet")
 
     async def _answer(self, prompt: str):
         logger.info("Answering a prompt (%d characters).", len(prompt))
@@ -104,7 +125,7 @@ class Agent:
             return
         except Exception:
             logger.exception("Couldn't answer")
-            self._fail("Well, that broke. The details are in /tmp/gideon_agent.log.")
+            self._fail(f"Well, that broke. The details are in {AGENT_LOG}.")
             return
 
         self.history = [*messages, {"role": "assistant", "content": reply}][-2 * MAX_TURNS:]
@@ -136,8 +157,8 @@ class Agent:
                 return tools.summary(), True, True, tools.read_money
             logger.error("Offline model unavailable: %s", e)
             if "API key" in online_problem:
-                raise ModelError("I need a brain first. Add an Anthropic API key to ~/.config/gideon/env.") from e
-            raise ModelError(f"Couldn't reach Claude, and {e}. Run scripts/setup_offline.sh.") from e
+                raise ModelError(f"I need a brain first. Add an Anthropic API key with: {command('key')}") from e
+            raise ModelError(f"Couldn't reach Claude, and {e}. Run {command('offline')}") from e
 
     async def _stream(self, replies) -> str:
         text = ""
@@ -249,7 +270,7 @@ class Agent:
         """Whether speaking now would talk over a conversation."""
         if self.task and not self.task.done():
             return True
-        return subprocess.run(["pgrep", "-f", "daemon/transcription_service.py"], capture_output=True).returncode == 0
+        return self.hearing.listening
 
     def finish_reminder(self, reminder_id: int):
         self.reminders.remove(reminder_id)
@@ -260,15 +281,26 @@ class Agent:
     def app_started(self):
         """The notch starts empty, so send it everything again."""
         self.shown = None
+        if self.hearing.problem:
+            self.app.send_event("failed", {"message": self.hearing.problem})
         if self.question:
             self.app.send_event("permission", self.question)
 
     async def _speak(self, text: str, private: bool = False):
         """`private` keeps the words on this computer, so bank details never go to an online voice."""
-        self.speech = await asyncio.create_subprocess_exec(
-            sys.executable, str(Path(__file__).with_name("tts_service.py")), *(["--local"] if private else []), "--", text
+        speech = self.speech = await asyncio.create_subprocess_exec(
+            sys.executable, str(Path(__file__).with_name("tts_service.py")), *(["--local"] if private else []), "--", text,
+            stdout=asyncio.subprocess.PIPE,
         )
-        await self.speech.wait()
+        if not await speech.stdout.readline():
+            await speech.wait()
+            return  # nothing to say, or no way to say it
+        self.hearing.tell("speaking")
+        self.app.send_event("tts_state", {"state": "speaking"})
+        # If this is cancelled, `_hush` stops the sound and the notch already knows.
+        await speech.wait()
+        self.hearing.tell("quiet")
+        self.app.send_event("tts_state", {"state": "finished"})
 
     def _status(self, status: str, **extra):
         self.app.send_event("agent_status", {"status": status, "is_busy": True, **extra})
@@ -277,56 +309,50 @@ class Agent:
         self.app.send_event("agent_status", {"status": message, "is_busy": False, "error": True})
 
 
-async def serve(agent: Agent):
-    """Takes one JSON request per connection on the agent socket."""
-
-    async def handle(reader, writer):
-        try:
-            request = json.loads(await reader.readline())
-            action = request.get("action")
-            if action == "stop":
-                agent.stop()
-            elif action == "app_started":
-                agent.app_started()
-            elif action == "finish_reminder":
-                agent.finish_reminder(int(request["id"]))
-            elif action == "snooze_reminder":
-                agent.snooze_reminder(int(request["id"]))
-            elif action == "answer_permission":
-                agent.answer_permission(int(request["id"]), request["allowed"] is True)
-            elif prompt := request.get("prompt", "").strip():
-                agent.ask(prompt)
-        except (ValueError, KeyError, TypeError, OSError) as e:
-            logger.warning("Ignored a bad request: %s", e)
-        finally:
-            writer.close()
-
-    Path(AGENT_SOCKET).unlink(missing_ok=True)
-    server = await asyncio.start_unix_server(handle, path=AGENT_SOCKET)
-    # Only this user may send prompts.
-    os.chmod(AGENT_SOCKET, 0o600)
-    return server
+def take_request(agent: Agent, done: asyncio.Event, request: dict):
+    """What the notch and `gideon.py` can ask for."""
+    match request.get("action"):
+        case "prompt" if prompt := request["prompt"].strip():
+            agent.ask(prompt)
+        case "listen":
+            agent.listen()
+        case "stop_listening":
+            agent.hearing.tell("cancel")
+        case "stop":
+            agent.stop()
+        case "app_started":
+            agent.app_started()
+        case "finish_reminder":
+            agent.finish_reminder(int(request["id"]))
+        case "snooze_reminder":
+            agent.snooze_reminder(int(request["id"]))
+        case "answer_permission":
+            agent.answer_permission(int(request["id"]), request["allowed"] is True)
+        case "quit":
+            done.set()
 
 
 async def main():
     done = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
-        loop.add_signal_handler(sig, done.set)
+        signal.signal(sig, lambda *_: loop.call_soon_threadsafe(done.set))
 
     browser = Browser()
-    agent = Agent(AppConnection(APP_SOCKET), Reminders(), browser)
+    agent = Agent(AppConnection(), Reminders(), browser)
     agent.money.make_folder()
-    server = await serve(agent)
-    watchers = [asyncio.create_task(agent.watch_reminders()), asyncio.create_task(agent.watch_statements()),
+    server = await ipc.serve(ipc.AGENT, lambda request: take_request(agent, done, request))
+    watchers = [asyncio.create_task(agent.hearing.run()), asyncio.create_task(agent.watch_reminders()), asyncio.create_task(agent.watch_statements()),
                 asyncio.create_task(agent.watch_alerts())]
     logger.info("Ready.")
     await done.wait()
     for watcher in watchers:
         watcher.cancel()
-    server.close()
+    agent.stop()
+    await asyncio.gather(*watchers, return_exceptions=True)
     await browser.close()
-    Path(AGENT_SOCKET).unlink(missing_ok=True)
+    server.close()
+    ipc.AGENT.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

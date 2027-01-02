@@ -33,7 +33,9 @@ class WakeWord:
         words = [*ORDINARY_WORDS, *NAMES, *STOPS, "[unk]"]
         self._recognizer = KaldiRecognizer(model, SAMPLE_RATE, json.dumps(words))
         self._checker = KaldiRecognizer(model, SAMPLE_RATE, json.dumps(words))
+        self._checker.SetWords(True)
         self._recent = deque(maxlen=9)
+        self.after = b""  # what came after the name, when it was heard
         self._heard_name = False
 
     def feed(self, audio: bytes, speaking: bool = False) -> str | None:
@@ -58,9 +60,15 @@ class WakeWord:
 
     def _is_sure(self) -> bool:
         """Listens to the last two seconds again. Hearing them in one go corrects most mistakes."""
+        audio = b"".join(self._recent)
         self._checker.Reset()
-        self._checker.AcceptWaveform(b"".join(self._recent))
-        return "gideon" in json.loads(self._checker.FinalResult())["text"].split()
+        self._checker.AcceptWaveform(audio)
+        words = json.loads(self._checker.FinalResult()).get("result", [])
+        name = next((w for w in reversed(words) if w["word"] == "gideon"), None)
+        if name:
+            # Words run together, so keep a tenth of a second of the name. Otherwise the next word loses its start.
+            self.after = audio[max(0, int((name["end"] - 0.1) * SAMPLE_RATE)) * 2:]
+        return name is not None
 
     def _reset(self, event: str) -> str:
         self._recognizer.Reset()

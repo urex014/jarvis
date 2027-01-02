@@ -9,13 +9,16 @@ import logging
 import os
 import re
 import shutil
+import sys
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from urllib.parse import quote_plus, urljoin, urlsplit
 
 from playwright.async_api import BrowserContext, Dialog, Error, Locator, Page, async_playwright
 
-PROFILE = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "gideon" / "browser"
+from paths import AGENT_LOG, DATA
+
+PROFILE = DATA / "browser"
 SEARCH_URL = os.environ.get("GIDEON_SEARCH_URL", "https://duckduckgo.com/?q=")
 # Firefox can't be controlled this way.
 BROWSERS = (
@@ -28,6 +31,15 @@ BROWSERS = (
     "microsoft-edge-stable",
     "microsoft-edge",
     "vivaldi-stable",
+)
+# On Mac and Windows they aren't on the command path.
+MAC_BROWSERS = ("Google Chrome", "Chromium", "Brave Browser", "Microsoft Edge", "Vivaldi")
+WINDOWS_BROWSERS = (
+    r"Google\Chrome\Application\chrome.exe",
+    r"Chromium\Application\chrome.exe",
+    r"BraveSoftware\Brave-Browser\Application\brave.exe",
+    r"Microsoft\Edge\Application\msedge.exe",
+    r"Vivaldi\Application\vivaldi.exe",
 )
 LAUNCH_OPTIONS = {"headless": False, "no_viewport": True, "chromium_sandbox": True}
 LOAD_TIMEOUT = 20_000  # milliseconds
@@ -72,6 +84,19 @@ class BrowserError(Exception):
     """What went wrong, in words for the model."""
 
 
+def find_browser() -> str | None:
+    if sys.platform == "darwin":
+        places = [Path(root) / f"{name}.app/Contents/MacOS/{name}"
+                  for name in MAC_BROWSERS for root in ("/Applications", Path.home() / "Applications")]
+    elif sys.platform == "win32":
+        roots = filter(None, map(os.environ.get, ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA")))
+        places = [Path(root, name) for root in list(roots) for name in WINDOWS_BROWSERS]
+        places.sort(key=lambda place: next(i for i, name in enumerate(WINDOWS_BROWSERS) if str(place).endswith(name)))
+    else:
+        places = [Path(path) for path in map(shutil.which, BROWSERS) if path]
+    return next((str(place) for place in places if place.exists()), None)
+
+
 class Browser:
     def __init__(self):
         self.context: BrowserContext | None = None
@@ -97,7 +122,7 @@ class Browser:
 
     async def _launch(self) -> BrowserContext:
         chosen = os.environ.get("GIDEON_BROWSER")
-        path = shutil.which(chosen) if chosen else next(filter(None, map(shutil.which, BROWSERS)), None)
+        path = shutil.which(chosen) if chosen else find_browser()
         if not path:
             raise BrowserError("No browser was found. Tell the user to install Chrome or Chromium, or set GIDEON_BROWSER.")
         PROFILE.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -108,7 +133,7 @@ class Browser:
             )
         except Error as e:
             logger.error("The browser didn't start: %s", e)
-            raise BrowserError("The browser didn't start. Tell the user the reason is in /tmp/gideon_agent.log.") from e
+            raise BrowserError(f"The browser didn't start. Tell the user the reason is in {AGENT_LOG}.") from e
         context.set_default_timeout(ACTION_TIMEOUT)
         context.on("close", lambda _: self._closed())
         context.on("page", self._opened)
